@@ -1,0 +1,408 @@
+"""Game entities: the quadruped monkey hero, poachers, projectiles, pickups."""
+
+import math
+import random
+
+import pygame
+
+from .config import (SOLID_TILES, TILE, SCALE, PLAYER_SPEED,
+                     ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, ANIMAL_SPEED)
+
+SPRITE_SIZE = TILE * SCALE  # on-screen tile size (96 px with SCALE=6)
+
+DIR_VECTORS = {
+    "up": (0, -1),
+    "down": (0, 1),
+    "left": (-1, 0),
+    "right": (1, 0),
+}
+
+
+def tile_rect(y, x):
+    # pygame.Rect takes (left, top, width, height): x is the column, y the row
+    return pygame.Rect(x * SPRITE_SIZE, y * SPRITE_SIZE, SPRITE_SIZE, SPRITE_SIZE)
+
+
+def blocks_tile(rect, grid):
+    """True if rect overlaps a solid tile or leaves the map bounds."""
+    if rect.left < 0 or rect.top < 0 or rect.right > len(grid[0]) * SPRITE_SIZE \
+            or rect.bottom > len(grid) * SPRITE_SIZE:
+        return True
+    ty0, ty1 = rect.top // SPRITE_SIZE, (rect.bottom - 1) // SPRITE_SIZE
+    tx0, tx1 = rect.left // SPRITE_SIZE, (rect.right - 1) // SPRITE_SIZE
+    for ty in range(ty0, ty1 + 1):
+        for tx in range(tx0, tx1 + 1):
+            if grid[ty][tx] in SOLID_TILES:
+                return True
+    return False
+
+
+class Entity(pygame.sprite.Sprite):
+    """Base entity with float-accumulated, wall-sliding movement."""
+
+    def __init__(self, game, ty, tx):
+        super().__init__()
+        self.game = game
+        self.rect = tile_rect(ty, tx).copy()
+        self.dir = "down"
+        self._fx = 0.0
+        self._fy = 0.0
+
+    def slide(self, dx, dy, grid, extra_solids=()):
+        """Move with wall sliding. `extra_solids` is an iterable of rects
+        (cages, enemies) that also block movement."""
+        self._fx += dx
+        self._fy += dy
+        ix = int(self._fx)
+        iy = int(self._fy)
+        self._fx -= ix
+        self._fy -= iy
+
+        def blocked(rect):
+            if blocks_tile(rect, grid):
+                return True
+            for solid in extra_solids:
+                if rect.colliderect(solid):
+                    return True
+            return False
+
+        if ix:
+            new = self.rect.move(ix, 0)
+            if not blocked(new):
+                self.rect.left = new.left
+                self.rect.right = new.right
+            else:
+                self._fx = 0.0
+        if iy:
+            new = self.rect.move(0, iy)
+            if not blocked(new):
+                self.rect.top = new.top
+                self.rect.bottom = new.bottom
+            else:
+                self._fy = 0.0
+
+    @property
+    def tile_pos(self):
+        return (self.rect.centery // SPRITE_SIZE, self.rect.centerx // SPRITE_SIZE)
+
+
+class Monkey(Entity):
+    """The hero: a young monkey on all fours with a curly tail."""
+
+    def __init__(self, game, ty, tx):
+        super().__init__(game, ty, tx)
+        self.max_hp = 20
+        self.hp = 20
+        self.psi_points = 0
+        self.bananas = 0
+        self.freed = []          # list of family member ids rescued so far
+        self.inv_until = 0
+        self.walk_anim = 0.0
+
+    @property
+    def hearts(self):
+        """Hearts for the HUD: each heart = 4 HP."""
+        return self.hp / 4.0
+
+    def hurt(self, amount, now=0):
+        if now < self.inv_until:
+            return False
+        self.hp = max(0, self.hp - amount)
+        self.inv_until = now + 1000
+        return True
+
+    def heal(self, amount):
+        self.hp = min(self.max_hp, self.hp + amount)
+
+    def update(self, dt, keys, grid, extra_solids=()):
+        vx = vy = 0.0
+        if keys[pygame.K_LEFT] or keys[pygame.K_a]:
+            vx = -PLAYER_SPEED
+            self.dir = "left"
+        elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+            vx = PLAYER_SPEED
+            self.dir = "right"
+        if keys[pygame.K_UP] or keys[pygame.K_w]:
+            vy = -PLAYER_SPEED
+            self.dir = "up"
+        elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
+            vy = PLAYER_SPEED
+            self.dir = "down"
+
+        if vx or vy:
+            self.slide(vx * dt, vy * dt, grid, extra_solids)
+            self.walk_anim += dt * 10
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        now = pygame.time.get_ticks()
+        if now < self.inv_until and (now // 80) % 2 == 0:
+            return  # blink while invulnerable
+        surf = bank.monkey[self.dir]
+        # 4x-pixel sprites are larger than the tile: centre on the entity
+        screen_rect = surf.get_rect(center=self.rect.center)
+        surface.blit(surf, (screen_rect.x - cam_x, screen_rect.y - cam_y))
+
+
+class Poacher(Entity):
+    """Enemy: wanders its tile neighbourhood, chases the monkey when close.
+
+    Weapon types:
+      0 = machete (melee; the majority of enemies) — contact damage
+      1 = rifle (ranged; a few enemies) — fires bullets at the player
+      2 = boss (both): rifle AND a large sword; spawns at the level's end
+    """
+
+    WEAPON_MACHETE = 0
+    WEAPON_RIFLE = 1
+    WEAPON_BOSS = 2
+
+    def __init__(self, game, ty, tx, theme_name="jungle", weapon=WEAPON_MACHETE):
+        super().__init__(game, ty, tx)
+        self.theme_name = theme_name
+        self.weapon = weapon
+        self.is_boss = weapon == self.WEAPON_BOSS
+        self.hp = 4
+        self.attack = 3
+        self.dead = False
+        self.state = "patrol"
+        # deterministic per-enemy RNG so behaviour is reproducible (the global
+        # random module is seeded differently in every process)
+        self._rng = random.Random((ty * 7919 + tx * 104729) & 0xFFFFFFFF)
+        self.wander_dir = self._rng.choice(list(DIR_VECTORS))
+        self.wander_until = 0
+        self.anim = self._rng.random() * 10
+        # ranged attack bookkeeping
+        self.next_shot = 0
+        self.shot_cooldown = 1400 if not self.is_boss else 900  # ms between shots
+
+    def fire_bullet(self, player_rect, now):
+        """Spawn a bullet heading toward the player (ranged weapons only)."""
+        if self.weapon == self.WEAPON_MACHETE:
+            return
+        mx, my = self.rect.center
+        px, py = player_rect.center
+        dx, dy = px - mx, py - my
+        length = max(1.0, (dx * dx + dy * dy) ** 0.5)
+        bullet = Bullet(self.game, mx, my, dx / length, dy / length, self.attack)
+        self.game.bullets.append(bullet)
+        # face the player after shooting
+        if abs(dx) > abs(dy):
+            self.dir = "right" if dx > 0 else "left"
+        else:
+            self.dir = "down" if dy > 0 else "up"
+
+    def update(self, dt, player_rect, grid, now):
+        if self.dead:
+            return
+        self.anim += dt * 6
+
+        mx, my = self.rect.center
+        px, py = player_rect.center
+        dist = math.hypot(px - mx, py - my)
+        chasing = dist < 4.5 * SPRITE_SIZE
+        self.state = "chase" if chasing else "patrol"
+
+        if chasing:
+            speed = ENEMY_CHASE_SPEED
+            tx, ty = px, py
+            # ranged poachers (and the boss) shoot at the player in range
+            if self.weapon != self.WEAPON_MACHETE and now >= self.next_shot \
+                    and dist < 7.0 * SPRITE_SIZE:
+                self.next_shot = now + self.shot_cooldown
+                self.fire_bullet(player_rect, now)
+        else:
+            speed = ENEMY_PATROL_SPEED
+            if now > self.wander_until:
+                self.wander_dir = self._rng.choice(list(DIR_VECTORS))
+                self.wander_until = now + self._rng.randint(600, 1800)
+            vx, vy = DIR_VECTORS[self.wander_dir]
+            tx = mx + vx * SPRITE_SIZE
+            ty = my + vy * SPRITE_SIZE
+
+        dx, dy = tx - mx, ty - my
+        length = max(1.0, math.hypot(dx, dy))
+        vx = dx / length * speed
+        vy = dy / length * speed
+
+        if abs(vx) > abs(vy):
+            self.dir = "right" if vx > 0 else "left"
+        elif vy:
+            self.dir = "down" if vy > 0 else "up"
+
+        self.slide(vx * dt, vy * dt, grid)
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        if self.dead:
+            return
+        if self.is_boss:
+            surf = bank.boss[self.dir]
+        else:
+            surf = bank.poacher[self.theme_name][(self.weapon, self.dir)]
+        screen_rect = surf.get_rect(center=self.rect.center)
+        surface.blit(surf, (screen_rect.x - cam_x, screen_rect.y - cam_y))
+
+
+class Bullet(pygame.sprite.Sprite):
+    """A rifle bullet fired by a ranged poacher (or the boss). Flies in a
+    straight line; damages the hero on contact and dies on walls."""
+
+    SPEED = 8.0  # tiles per second
+
+    def __init__(self, game, cx, cy, dx, dy, damage):
+        super().__init__()
+        self.game = game
+        self.damage = damage
+        self.dead = False
+        self.rect = pygame.Rect(0, 0, max(6, SPRITE_SIZE // 4), max(6, SPRITE_SIZE // 4))
+        self.rect.center = (cx, cy)
+        self._vx = dx * self.SPEED * SPRITE_SIZE
+        self._vy = dy * self.SPEED * SPRITE_SIZE
+
+    def update(self, dt, grid):
+        """Move; True when it leaves the board or hits a wall."""
+        if self.dead:
+            return True
+        steps = max(1, int(abs(self._vx * dt) + abs(self._vy * dt)))
+        sx = self._vx * dt / steps
+        sy = self._vy * dt / steps
+        for _ in range(steps):
+            new = self.rect.move(int(round(sx)), int(round(sy)))
+            if blocks_tile(new, grid):
+                self.dead = True
+                return True
+            self.rect = new
+        return False
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        if self.dead:
+            return
+        surf = bank.bullet
+        screen_rect = surf.get_rect(center=self.rect.center)
+        surface.blit(surf, (screen_rect.x - cam_x, screen_rect.y - cam_y))
+
+
+class Coconut(pygame.sprite.Sprite):
+    """A thrown coconut projectile (Zelda-style attack). Flies straight in
+    the direction the hero was facing; damages the first poacher it hits and
+    is consumed by walls."""
+
+    SPEED = 6.0  # tiles per second
+
+    def __init__(self, game, ty, tx, direction):
+        super().__init__()
+        self.game = game
+        self.direction = direction
+        self.rect = tile_rect(ty, tx).copy()
+        # projectile is smaller than a tile
+        self.rect.inflate_ip(-SPRITE_SIZE // 2, -SPRITE_SIZE // 2)
+        self.dead = False
+        vx, vy = DIR_VECTORS[direction]
+        self._vx = vx * self.SPEED * SPRITE_SIZE
+        self._vy = vy * self.SPEED * SPRITE_SIZE
+        self.spin = 0.0
+
+    def update(self, dt, grid):
+        """Move; return True when it hits a poacher (caller removes it)."""
+        if self.dead:
+            return False
+        self.spin += dt * 12
+        # move in whole-pixel steps with wall sliding
+        steps = max(1, int(abs(self._vx * dt) + abs(self._vy * dt)))
+        sx = self._vx * dt / steps
+        sy = self._vy * dt / steps
+        for _ in range(steps):
+            new = self.rect.move(int(round(sx)), int(round(sy)))
+            if blocks_tile(new, grid):
+                self.dead = True
+                return False
+            self.rect = new
+        return False
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        if self.dead:
+            return
+        surf = bank.coconut
+        screen_rect = surf.get_rect(center=self.rect.center)
+        surface.blit(surf, (screen_rect.x - cam_x, screen_rect.y - cam_y))
+
+
+class Pickup(pygame.sprite.Sprite):
+    """Banana (collectible) or heart (heal) on the ground."""
+
+    def __init__(self, game, ty, tx, kind="banana"):
+        super().__init__()
+        self.game = game
+        self.kind = kind
+        self.rect = tile_rect(ty, tx).copy()
+        self.rect.inflate_ip(-10, -10)
+        self.bob = random.random() * 6
+
+    def update(self, dt):
+        self.bob += dt * 3
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        off = math.sin(self.bob) * 1.5
+        if self.kind == "banana":
+            surface.blit(bank.banana, (self.rect.left - cam_x, self.rect.top - cam_y - int(off)))
+        else:
+            surface.blit(bank.heart_full, (self.rect.left - cam_x, self.rect.top - cam_y - int(off)))
+
+
+class Animal(pygame.sprite.Sprite):
+    """A harmless themed critter that wanders its level (birds, rats, pigeons...)."""
+
+    def __init__(self, game, ty, tx, sprite_key):
+        super().__init__()
+        self.game = game
+        self.sprite_key = sprite_key
+        self.rect = tile_rect(ty, tx).copy()
+        self.rect.inflate_ip(-8, -8)
+        self._fx = 0.0
+        self._fy = 0.0
+        self.dir = random.choice(list(DIR_VECTORS))
+        self.move_until = 0
+        self.speed = ANIMAL_SPEED * random.uniform(0.6, 1.4)  # px/sec
+        self.hop = random.random() * 6
+
+    def update(self, dt, grid):
+        now = pygame.time.get_ticks()
+        if now > self.move_until:
+            # idle now and then, then pick a new direction
+            if random.random() < 0.3:
+                self.dir = random.choice(list(DIR_VECTORS))
+            self.move_until = now + random.randint(400, 2200)
+        self.hop += dt * 6
+
+        vx, vy = DIR_VECTORS[self.dir]
+        self._fx += vx * self.speed * dt
+        self._fy += vy * self.speed * dt
+        ix, iy = int(self._fx), int(self._fy)
+        self._fx -= ix
+        self._fy -= iy
+
+        # wall-sliding movement, independent per axis
+        if ix:
+            new = self.rect.move(ix, 0)
+            if not blocks_tile(new, grid):
+                self.rect.left = new.left
+                self.rect.right = new.right
+            else:
+                self._fx = 0.0
+                self.dir = "left" if self.dir == "right" else "right" if self.dir == "left" else self.dir
+        if iy:
+            new = self.rect.move(0, iy)
+            if not blocks_tile(new, grid):
+                self.rect.top = new.top
+                self.rect.bottom = new.bottom
+            else:
+                self._fy = 0.0
+                self.dir = "up" if self.dir == "down" else "down" if self.dir == "up" else self.dir
+
+    def draw(self, surface, bank, cam_x=0, cam_y=0):
+        surf = bank.animals.get(self.sprite_key)
+        if surf is None:
+            return
+        # small hopping bounce for ground critters
+        bounce = abs(math.sin(self.hop)) * 2 if self.sprite_key in ("butterfly", "bird", "pigeon") else 0
+        surface.blit(surf, (self.rect.left - cam_x,
+                            self.rect.top - cam_y - int(bounce)))

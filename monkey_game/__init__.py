@@ -1,0 +1,1 @@
+"""Monkey Quest: Save the Family — a GBA/Zelda-style action game in pygame."""
