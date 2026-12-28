@@ -1,7 +1,9 @@
 """Main game orchestration: title, story screens, exploration, combat, victory."""
 
 import collections
+import math as _math
 import random as _random
+
 import pygame
 
 from . import story
@@ -13,6 +15,65 @@ from .world import level_dims
 from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
                      region_material, REGION_DECOR_BASE)
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
+
+
+# ---------------------------------------------------------------------------
+# Shared presentation constants for the title and story screens.
+GOLD = (226, 182, 66)          # primary accent (titles, prompts)
+GOLD_SHADOW = (70, 46, 12)     # drop shadow behind gold text
+CREAM = (235, 235, 220)        # body text
+PANEL_BG = (11, 15, 22, 216)   # translucent panel behind story text
+PANEL_BORDER = GOLD_SHADOW
+
+
+_FONT_CACHE: dict[int, pygame.font.Font] = {}
+
+
+def _get_font(size: int) -> pygame.font.Font:
+    """Cached pygame font lookup (constructing fonts is comparatively slow)."""
+    font = _FONT_CACHE.get(size)
+    if font is None:
+        font = pygame.font.Font(None, size)
+        _FONT_CACHE[size] = font
+    return font
+
+
+def _panel_surface(w: int, h: int, title: str = "") -> pygame.Surface:
+    """A gold-bordered translucent panel, optionally with a centered header
+    title rendered in the pixel font. Returns a new SRCALPHA surface."""
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    surf.fill(PANEL_BG)
+    pygame.draw.rect(surf, PANEL_BORDER, surf.get_rect(), 2)
+    if title:
+        px = 3
+        tw = text_width_px(title, px)
+        draw_text_px(surf, title, (w - tw) // 2, 14, px, GOLD)
+    return surf
+
+
+def _wrap_text(text: str, font: pygame.font.Font, max_w: int) -> list[str]:
+    """Wrap `text` to fit `max_w` pixels per line, preserving explicit
+    newline paragraph breaks. Long words are hard-split as a fallback."""
+    max_chars = max(12, max_w // max(1, font.size("n")[0]))
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        if not paragraph.strip():
+            lines.append("")
+            continue
+        line = ""
+        for word in paragraph.split():
+            candidate = f"{line} {word}".strip()
+            if font.size(candidate)[0] <= max_w or not line:
+                while font.size(candidate)[0] > max_w and len(candidate) > max_chars:
+                    lines.append(candidate[:max_chars])
+                    candidate = candidate[max_chars:]
+                line = candidate
+            else:
+                lines.append(line)
+                line = word
+        if line:
+            lines.append(line)
+    return lines
 
 
 class Game:
@@ -48,8 +109,11 @@ class Game:
         self.story_text = ""
         self.coconuts = []          # live thrown-coconut projectiles
         self.last_coconut = -10_000  # ms timestamp of last throw (cooldown)
-        self.font = pygame.font.Font(None, 28)
-        self.small_font = pygame.font.Font(None, 22)
+        # Font stack (module-level caches mean re-instantiation is free):
+        #   body_font  — general prose (level intros, messages)
+        #   small_font — dense stats/HUD text, kept compact on purpose
+        self.body_font = _get_font(26)
+        self.small_font = _get_font(22)
         self.title_blink = 0
 
     # ------------------------------------------------------------------
@@ -764,7 +828,7 @@ class Game:
 
         now = pygame.time.get_ticks()
         if now < self.message_until and self.message:
-            msg = self.font.render(self.message, True, (235, 235, 220))
+            msg = self.body_font.render(self.message, True, (235, 235, 220))
             bg = pygame.Surface((msg.get_width() + 16, msg.get_height() + 8))
             bg.fill((11, 15, 22))
             bg.set_alpha(210)
@@ -774,10 +838,10 @@ class Game:
                                   SCREEN_H - msg.get_height() - 6))
 
     def draw_title(self):
-        """Title screen: gradient sky, jungle silhouette, big pixel-font title,
-        the hero sprite, story blurb and a blinking prompt."""
+        """Title screen, laid out top-to-bottom in fixed bands so elements
+        never collide: starry sky, title block, hero on a ground strip,
+        story panel, blinking prompt."""
         screen = self.screen
-        import math as _math
         t = pygame.time.get_ticks() / 1000.0
 
         # --- gradient sky (deep night at top to warm horizon) ---
@@ -788,19 +852,58 @@ class Game:
             col = tuple(int(a + (b - a) * f) for a, b in zip(top, bottom))
             pygame.draw.rect(screen, col, (0, y, SCREEN_W, 4))
 
-        # --- starfield (deterministic, twinkles slightly) ---
-        import random as _random
+        # --- starfield (deterministic, twinkles slightly; above the title
+        #     block so stars never sit behind text) ---
         rng = _random.Random(7)
         for _ in range(80):
             sx = rng.randint(0, SCREEN_W - 4)
-            sy = rng.randint(0, SCREEN_H // 3)
+            sy = rng.randint(0, SCREEN_H // 4)
             tw = rng.randint(0, 60)
             if int(t * 2 + tw) % 7 == 0:
                 pygame.draw.rect(screen, (240, 240, 255), (sx, sy, 3, 3))
             else:
                 pygame.draw.rect(screen, (180, 195, 225), (sx, sy, 2, 2))
 
-        # --- silhouette treeline along the bottom ---
+        # --- title block: big gold pixel title, ornamental rule, tagline ---
+        title = "MONKEY FAMILY UNITED"
+        px = max(4, min(9, (SCREEN_W - 80) // (len(title) * 6)))
+        title_h = 5 * px
+        ty = max(40, SCREEN_H // 10)
+        tw = text_width_px(title, px)
+        draw_text_px(screen, title, SCREEN_W // 2 - tw // 2, ty, px, GOLD,
+                     shadow=GOLD_SHADOW)
+
+        sub = story.TITLE_TAGLINE.upper()
+        spx = max(2, min(4, (SCREEN_W - 120) // (len(sub) * 6)))
+        rule_y = ty + title_h + 16
+        rule_w = min(tw, SCREEN_W - 160)
+        mid = (GOLD[0] + GOLD_SHADOW[0]) // 2, (GOLD[1] + GOLD_SHADOW[1]) // 2, (GOLD[2] + GOLD_SHADOW[2]) // 2
+        pygame.draw.rect(screen, GOLD_SHADOW,
+                         (SCREEN_W // 2 - rule_w // 2, rule_y, rule_w, 2))
+        pygame.draw.rect(screen, mid, (SCREEN_W // 2 - 3, rule_y - 2, 6, 6))
+        sub_y = rule_y + 14
+        subw = text_width_px(sub, spx)
+        draw_text_px(screen, sub, SCREEN_W // 2 - subw // 2, sub_y, spx, CREAM,
+                     shadow=(20, 26, 30))
+
+        # --- story panel sits below the title block (never overlaps it) ---
+        lines = story.TITLE_STORY.strip().split("\n")
+        line_h = self.body_font.get_height() + 6
+        panel_w = min(SCREEN_W - 160,
+                      max(self.body_font.size(l)[0] for l in lines) + 56)
+        panel_h = len(lines) * line_h + 28
+        panel_y = sub_y + spx * 5 + 24
+        screen.blit(_panel_surface(panel_w, panel_h),
+                    (SCREEN_W // 2 - panel_w // 2, panel_y))
+        y = panel_y + 14
+        for line in lines:
+            txt = self.body_font.render(line.strip(), True, CREAM)
+            screen.blit(txt, txt.get_rect(center=(SCREEN_W // 2,
+                                                  y + txt.get_height() // 2)))
+            y += line_h
+
+        # --- hero sprite standing on a silhouette treeline at the bottom;
+        #     the panel is drawn on top of the trees so text stays legible ---
         for i in range(-20, SCREEN_W + 48, 56):
             h = 70 + int(18 * _math.sin(i * 0.04 + t))
             pygame.draw.rect(screen, (8, 16, 12), (i, SCREEN_H - h, 44, h))
@@ -809,111 +912,90 @@ class Game:
                                  (i + 52, SCREEN_H - h + 24)])
         pygame.draw.rect(screen, (6, 12, 9), (0, SCREEN_H - 28, SCREEN_W, 28))
 
-        # --- big title in the pixel font with a gold drop shadow ---
-        # (family-first title: the game is about rescuing the monkey family)
-        title = "MONKEY FAMILY UNITED"
-        # responsive px size: never wider than the screen
-        px = max(4, min(9, (SCREEN_W - 80) // (len(title) * 6)))
-        tw = text_width_px(title, px)
-        tx = SCREEN_W // 2 - tw // 2
-        ty = max(48, SCREEN_H // 8)
-        draw_text_px(screen, title, tx, ty, px, (226, 182, 66),
-                     shadow=(70, 46, 12))
-
-        # --- subtitle ---
-        sub = story.TITLE_TAGLINE.upper()
-        spx = max(2, min(4, (SCREEN_W - 120) // (len(sub) * 6)))
-        subw = text_width_px(sub, spx)
-        sub_y = ty + 7 * px + 20
-        draw_text_px(screen, sub, SCREEN_W // 2 - subw // 2, sub_y,
-                     spx, (235, 235, 220), shadow=(20, 26, 30))
-
-        # --- hero sprite, big and proud, centered ---
         hero_src = self.bank.monkey_standing["right"]
         hero_scale = max(3, min(6, round(SCREEN_W / 240)))
-        hero = pygame.transform.smoothscale(
-            hero_src, (hero_src.get_width() * hero_scale,
-                       hero_src.get_height() * hero_scale))
-        hero_cy = (sub_y + spx * 6 + SCREEN_H // 2) // 2
+        hero = pygame.transform.scale_by(hero_src, hero_scale)
+        hero_cy = panel_y + panel_h + (SCREEN_H - 28 - (panel_y + panel_h)) // 2
         screen.blit(hero, hero.get_rect(center=(SCREEN_W // 2, hero_cy)))
 
-        # --- story blurb in a dark panel near the bottom ---
-        lines = story.TITLE_STORY.strip().split("\n")
-        line_h = self.small_font.get_height() + 4
-        panel_w = min(SCREEN_W - 120, max(text_width_px(l, 2) for l in lines) + 48)
-        panel_h = len(lines) * line_h + 24
-        panel_y = SCREEN_H - panel_h - 72
-        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
-        panel.fill((11, 15, 22, 210))
-        pygame.draw.rect(panel, (70, 46, 12), panel.get_rect(), 2)
-        screen.blit(panel, (SCREEN_W // 2 - panel_w // 2, panel_y))
-        y = panel_y + 12
-        for line in lines:
-            txt = self.small_font.render(line.strip(), True, (235, 235, 220))
-            screen.blit(txt, txt.get_rect(center=(SCREEN_W // 2, y + txt.get_height() // 2)))
-            y += line_h
-
-        # --- blinking prompt ---
+        # --- blinking prompt on the ground strip ---
         self.title_blink += 1
         if (self.title_blink // 30) % 2 == 0:
             prompt = "PRESS ENTER TO BEGIN THE TRAIL"
             ppx = max(2, min(4, (SCREEN_W - 80) // (len(prompt) * 6)))
             pw = text_width_px(prompt, ppx)
-            draw_text_px(screen, prompt, SCREEN_W // 2 - pw // 2, SCREEN_H - 44,
-                         ppx, (226, 182, 66), shadow=(40, 28, 8))
+            draw_text_px(screen, prompt, SCREEN_W // 2 - pw // 2, SCREEN_H - 40,
+                         ppx, GOLD, shadow=(40, 28, 8))
 
     def draw_story(self):
-        """Level intro: dark panel, big gold title, wrapped body text, prompt."""
+        """Level intro card: chapter number badge, big gold title with an
+        ornamental rule, and a bordered panel of wrapped body text sized so
+        everything always fits above the prompt."""
         screen = self.screen
         lvl = story.LEVELS[self.level_index]
         self._draw_story_backdrop(lvl["theme"])
 
-        # --- big gold title with a subtle shadow ---
+        # --- chapter badge: small gold "CHAPTER n" label above the title ---
+        chapter = f"CHAPTER {self.level_index + 1}"
+        cpx = 2
+        cw = text_width_px(chapter, cpx)
+        chapter_y = max(36, SCREEN_H // 14)
+        draw_text_px(screen, chapter, SCREEN_W // 2 - cw // 2, chapter_y,
+                     cpx, CREAM, shadow=(20, 26, 30))
+
+        # --- big gold title with a subtle shadow, in the pixel font so it
+        #     matches the title-screen typography ---
         title_txt = lvl["name"].upper()
-        title = self.bank.font_big.render(title_txt, True, (226, 182, 66))
-        shadow = self.bank.font_big.render(title_txt, True, (70, 46, 12))
-        title_cy = max(72, SCREEN_H // 8)
-        screen.blit(shadow, shadow.get_rect(center=(SCREEN_W // 2 + 2, title_cy + 2)))
-        screen.blit(title, title.get_rect(center=(SCREEN_W // 2, title_cy)))
+        tpx = max(3, min(7, (SCREEN_W - 120) // (len(title_txt) * 6)))
+        title_h = 5 * tpx
+        title_y = chapter_y + 5 * cpx + 14
+        tw = text_width_px(title_txt, tpx)
+        draw_text_px(screen, title_txt, SCREEN_W // 2 - tw // 2, title_y,
+                     tpx, GOLD, shadow=GOLD_SHADOW)
+
+        # --- ornamental rule under the title ---
+        rule_y = title_y + title_h + 14
+        rule_w = min(max(tw, 320), SCREEN_W - 200)
+        mid = (GOLD[0] + GOLD_SHADOW[0]) // 2, (GOLD[1] + GOLD_SHADOW[1]) // 2, (GOLD[2] + GOLD_SHADOW[2]) // 2
+        pygame.draw.rect(screen, GOLD_SHADOW,
+                         (SCREEN_W // 2 - rule_w // 2, rule_y, rule_w, 2))
+        pygame.draw.rect(screen, mid, (SCREEN_W // 2 - 3, rule_y - 2, 6, 6))
 
         # --- wrap body text into a centered column ---
-        max_w = min(SCREEN_W - 120, 720)
-        words = self.story_text.split()
-        lines = []
-        line = ""
-        for word in words:
-            test = (line + " " + word).strip()
-            if self.small_font.size(test)[0] > max_w:
-                if line:
-                    lines.append(line)
-                line = word
-            else:
-                line = test
-        if line:
-            lines.append(line)
+        prompt_reserve = 72          # keep this band free for the prompt
+        panel_x_margin = 120
+        panel_w = min(SCREEN_W - 2 * panel_x_margin, 860)
+        max_w = panel_w - 56         # panel padding
+        avail_h = SCREEN_H - prompt_reserve - (rule_y + 24) - 24
+        font = self.body_font
+        lines = _wrap_text(self.story_text, font, max_w)
+        line_h = font.get_height() + 6
 
-        # draw the wrapped lines in a dark panel
-        line_h = self.small_font.get_height() + 6
-        panel_w = min(max_w + 48, SCREEN_W - 40)
-        panel_h = len(lines) * line_h + 32
-        panel_y = title_cy + 48
-        if panel_y + panel_h > SCREEN_H - 80:
-            panel_y = max(48, SCREEN_H - 80 - panel_h)
-        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
-        panel.fill((20, 26, 34, 220))
-        pygame.draw.rect(panel, (70, 46, 12), panel.get_rect(), 2)
-        screen.blit(panel, (SCREEN_W // 2 - panel_w // 2, panel_y))
+        # if the intro is taller than the panel area, tighten the leading;
+        # never exceed the available height (the panel is clipped, not grown)
+        if len(lines) * line_h + 32 > avail_h:
+            line_h = max(14, (avail_h - 32) // max(1, len(lines)))
+        panel_h = min(len(lines) * line_h + 32, avail_h)
+        panel_y = rule_y + 24
+        screen.blit(_panel_surface(panel_w, panel_h),
+                    (SCREEN_W // 2 - panel_w // 2, panel_y))
 
         y = panel_y + 16
         for ln in lines:
-            txt = self.small_font.render(ln, True, (235, 235, 220))
-            screen.blit(txt, (SCREEN_W // 2 - panel_w // 2 + 24, y))
+            if not ln:
+                y += line_h // 2
+                continue
+            txt = font.render(ln, True, CREAM)
+            screen.blit(txt, (SCREEN_W // 2 - panel_w // 2 + 28, y))
             y += line_h
 
         # --- blinking prompt ---
         if (pygame.time.get_ticks() // 500) % 2 == 0:
-            prompt = self.small_font.render("PRESS ENTER TO CONTINUE", True, (226, 182, 66))
-            screen.blit(prompt, prompt.get_rect(center=(SCREEN_W // 2, SCREEN_H - 40)))
+            prompt = "PRESS ENTER TO CONTINUE"
+            ppx = max(2, min(3, (SCREEN_W - 80) // (len(prompt) * 6)))
+            pw = text_width_px(prompt, ppx)
+            draw_text_px(screen, prompt, SCREEN_W // 2 - pw // 2,
+                         SCREEN_H - 46, ppx, GOLD, shadow=(40, 28, 8))
 
     def _draw_story_backdrop(self, theme_name):
         """Paint a location-specific horizon behind each chapter card."""
