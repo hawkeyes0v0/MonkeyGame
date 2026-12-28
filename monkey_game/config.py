@@ -234,9 +234,9 @@ DECOR_MAPS = {
 _MATS = {
     # jungle
     "grass":   (74, 118, 62),
-    "swamp":   SWAMP,
-    "sand":    SAND,
-    "mud":     MUD,
+    "swamp":   (64, 88, 56),
+    "sand":    (196, 176, 118),
+    "mud":     (92, 70, 48),
     "riverbed": (72, 108, 140),
     "loam":    (96, 78, 52),
     "vine":    (58, 96, 60),
@@ -254,7 +254,7 @@ _MATS = {
     "kitchen": (150, 138, 116),
     # volcano
     "basalt":  (72, 42, 40),
-    "ash":     SAND,
+    "ash":     (150, 140, 128),
     "obsidian": (58, 44, 62),
     "bone":    (188, 178, 152),
     "ember":   (120, 52, 36),

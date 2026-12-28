@@ -13,7 +13,12 @@ from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
 from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
-                     region_material, REGION_DECOR_BASE)
+                     region_material, REGION_DECOR_BASE, REGIONS,
+                     WATER as _WATER_ID, LAVA as _LAVA_ID, FIRE as _FIRE_ID)
+
+# tiles whose art animates between two frames (redrawn per-frame on top of
+# the static pre-rendered ground layer)
+ANIMATED_TILES = frozenset({_WATER_ID, _LAVA_ID, _FIRE_ID})
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
 
 
@@ -36,6 +41,16 @@ def _get_font(size: int) -> pygame.font.Font:
         font = pygame.font.Font(None, size)
         _FONT_CACHE[size] = font
     return font
+
+
+def _gradient_surface(w: int, h: int, top, bottom, step: int = 4) -> pygame.Surface:
+    """Vertical gradient painted once into a surface (menus reuse it)."""
+    surf = pygame.Surface((w, h))
+    for y in range(0, h, step):
+        f = y / h
+        col = tuple(int(a + (b - a) * f) for a, b in zip(top, bottom))
+        pygame.draw.rect(surf, col, (0, y, w, step))
+    return surf
 
 
 def _panel_surface(w: int, h: int, title: str = "") -> pygame.Surface:
@@ -115,6 +130,22 @@ class Game:
         self.body_font = _get_font(26)
         self.small_font = _get_font(22)
         self.title_blink = 0
+
+        # --- rendering caches (all deterministic, so they stay valid until
+        #     the level/theme changes) ---
+        self._ground = None          # pre-rendered whole-level ground layer
+        self._ground_key = None
+        self._hud_surf = None        # static HUD chrome (bar + fade)
+        self._heart_big = None       # hearts scaled up (done once)
+        self._backdrop_cache = {}    # theme name -> pre-rendered story backdrop
+        self._title_layer = None      # pre-rendered static title-screen layers
+        self._atmo = None            # atmosphere mote base positions (pre-seeded)
+        self._party_bg = None        # pre-rendered party-screen background
+        self._party_confetti = None  # pre-seeded confetti base positions
+        self._end_stars = None       # pre-seeded THE END star positions
+        self._home_bg = None         # pre-rendered homecoming sky/field
+        self._big_yurt = None        # yurt scaled once for the cutscene
+        self._story_panel = {}       # (story_text, level_index) -> panel surface
 
     # ------------------------------------------------------------------
     def new_game(self):
@@ -591,6 +622,34 @@ class Game:
         cy = max(0, min(cy, self.level_h * SPRITE_SIZE - SCREEN_H))
         return cx, cy
 
+    def _get_ground(self):
+        """Pre-render the whole level's ground layer (tiles + small decor)
+        once into a single surface. The level is static per load, so this
+        turns ~470 cached tile blits + decor lookups per frame into one
+        windowed blit. Rebuilt only when the level changes."""
+        key = (self.level_index, self.map_seed, self.current_theme)
+        if self._ground_key == key and self._ground is not None:
+            return self._ground
+        gw, gh = self.level_w * SPRITE_SIZE, self.level_h * SPRITE_SIZE
+        ground = pygame.Surface((gw, gh))
+        for ty in range(self.level_h):
+            for tx in range(self.level_w):
+                t = self.grid[ty][tx]
+                d = self.decor[ty][tx]
+                # themed sub-region ground material (meadow, swamp, bone
+                # yard, ...) tints the floor tiles inside the region
+                rmat = region_material(self.current_theme, d)
+                surf = tile_surface(self.bank, t, self.current_theme, 0,
+                                    tx, ty, region_mat=rmat)
+                ground.blit(surf, (tx * SPRITE_SIZE, ty * SPRITE_SIZE))
+                # region material markers are not sprite decorations
+                if d and d < REGION_DECOR_BASE:
+                    dsurf = self.bank.decor.get((self.current_theme, d))
+                    if dsurf is not None:
+                        ground.blit(dsurf, (tx * SPRITE_SIZE, ty * SPRITE_SIZE))
+        self._ground, self._ground_key = ground, key
+        return ground
+
     def draw_playing(self):
         screen = self.screen
         screen.fill((0, 0, 0))
@@ -603,23 +662,24 @@ class Game:
         tx0 = max(0, cam_x // SPRITE_SIZE)
         tx1 = min(self.level_w - 1, (cam_x + SCREEN_W) // SPRITE_SIZE)
 
-        # tiles + decorations
+        # ground + decorations: blit the visible window of the pre-rendered
+        # whole-level ground layer (one blit instead of ~470 tile blits).
+        # Animated tiles (water/lava/fire) shimmer on top each frame.
+        ground = self._get_ground()
+        screen.blit(ground, (0, 0),
+                    (cam_x, cam_y, min(SCREEN_W, ground.get_width() - cam_x),
+                     min(SCREEN_H, ground.get_height() - cam_y)))
         for ty in range(ty0, ty1 + 1):
             for tx in range(tx0, tx1 + 1):
                 t = self.grid[ty][tx]
-                d = self.decor[ty][tx]
-                # themed sub-region ground material (meadow, swamp, bone
-                # yard, ...) tints the floor tiles inside the region
-                rmat = region_material(self.current_theme, d)
-                surf = tile_surface(self.bank, t, self.current_theme, frame,
-                                    tx, ty, region_mat=rmat)
-                screen.blit(surf, (tx * SPRITE_SIZE - cam_x, ty * SPRITE_SIZE - cam_y))
-                # region material markers are not sprite decorations
-                if d and d < REGION_DECOR_BASE:
-                    dsurf = self.bank.decor.get((self.current_theme, d))
-                    if dsurf is not None:
-                        screen.blit(dsurf, (tx * SPRITE_SIZE - cam_x,
-                                            ty * SPRITE_SIZE - cam_y))
+                if t in ANIMATED_TILES:
+                    surf = tile_surface(self.bank, t, self.current_theme,
+                                        frame, tx, ty,
+                                        region_mat=region_material(
+                                            self.current_theme,
+                                            self.decor[ty][tx]))
+                    screen.blit(surf, (tx * SPRITE_SIZE - cam_x,
+                                       ty * SPRITE_SIZE - cam_y))
 
         # animals wander under the actors
         for animal in self.animals:
@@ -680,28 +740,35 @@ class Game:
         self.draw_hud()
 
     def _draw_atmosphere(self):
-        """Layer a few slow, region-colored motes over the playfield."""
-        import math
-        import random
+        """Layer a few slow, region-colored motes over the playfield.
+        Mote base positions are seeded once per theme (they never change),
+        so the per-frame cost is pure arithmetic + two draw calls each."""
+        theme = self.current_theme
+        if self._atmo is None or self._atmo[0] != theme:
+            rng = _random.Random(20240607)
+            motes = [(rng.randrange(SCREEN_W), rng.randrange(SCREEN_H),
+                      7.0 + rng.random() * 13.0, 5 + i % 7)
+                     for i in range(24)]
+            self._atmo = (theme, motes)
+        motes = self._atmo[1]
         colors = {
             "jungle": ((156, 206, 104), (234, 210, 118)),
             "village": ((194, 166, 120), (232, 208, 160)),
             "castle": ((126, 154, 196), (190, 202, 224)),
             "volcano": ((255, 102, 38), (255, 196, 86)),
             "city": ((116, 150, 172), (166, 178, 186)),
-        }[self.current_theme]
+        }[theme]
         time = pygame.time.get_ticks() / 1000.0
-        for i in range(24):
-            rng = random.Random(i * 8191 + 71)
-            x0 = rng.randrange(SCREEN_W)
-            y0 = rng.randrange(SCREEN_H)
-            drift = 7 + rng.random() * 13
+        streaky = theme in ("volcano", "city")
+        sin = _math.sin
+        for i, (x0, y0, drift, yfall) in enumerate(motes):
             x = int((x0 + time * drift * (1 if i % 2 else -1)) % SCREEN_W)
-            y = int((y0 + time * (5 + i % 7)) % SCREEN_H)
+            y = int((y0 + time * yfall) % SCREEN_H)
             col = colors[i % len(colors)]
-            pulse = 0.72 + 0.28 * math.sin(time * 2.4 + i)
-            color = tuple(int(channel * pulse) for channel in col)
-            if self.current_theme in ("volcano", "city"):
+            pulse = 0.72 + 0.28 * sin(time * 2.4 + i)
+            color = (int(col[0] * pulse), int(col[1] * pulse),
+                     int(col[2] * pulse))
+            if streaky:
                 pygame.draw.line(self.screen, color, (x, y), (x - 2, y + 5), 2)
             else:
                 pygame.draw.rect(self.screen, color, (x, y, 3, 3))
@@ -754,7 +821,9 @@ class Game:
             cx = rect.centerx - cam_x
             cy = rect.centery - cam_y
             max_r = max(rect.w, rect.h) // 2 + 24
-            # outer glow rings (additive-ish colours)
+            # outer glow rings (additive-ish colours) drawn straight onto
+            # the screen over a translucent fill (no per-frame surfaces)
+            glow = pygame.Surface((max_r * 2 + 8, max_r * 2 + 8), pygame.SRCALPHA)
             for i, (r_frac, col) in enumerate((
                     (1.0, (60, 30, 90)), (0.8, (110, 74, 140)),
                     (0.6, (150, 110, 200)), (0.4, (200, 170, 240)))):
@@ -763,10 +832,9 @@ class Game:
                     continue
                 # pulse the radius
                 pulse = int(4 * _math.sin(t * 3 + i))
-                rr = pygame.Surface((radius * 2 + 8, radius * 2 + 8), pygame.SRCALPHA)
-                pygame.draw.circle(rr, col + (160,), (radius + 4, radius + 4),
-                                  max(1, radius + pulse))
-                screen.blit(rr, (cx - radius - 4, cy - radius - 4))
+                pygame.draw.circle(glow, col + (160,),
+                                   (max_r + 4, max_r + 4), max(1, radius + pulse))
+            screen.blit(glow, (cx - max_r - 4, cy - max_r - 4))
             # rotating sparkle ring
             n = 10
             for k in range(n):
@@ -779,24 +847,36 @@ class Game:
             core = int(max_r * 0.35 + 4 * _math.sin(t * 5))
             pygame.draw.circle(screen, (255, 255, 255), (cx, cy), max(2, core))
 
+    def _hud_chrome(self):
+        """The static HUD chrome (translucent bar + soft fade + full hearts
+        row positions), pre-rendered once. Only the variable parts — partial
+        hearts, level name, stats and the message banner — are drawn per
+        frame on top of it."""
+        if self._hud_surf is None:
+            hud_h = HUD_ROWS * SPRITE_SIZE
+            hud = pygame.Surface((SCREEN_W, hud_h), pygame.SRCALPHA)
+            hud.fill((11, 15, 22, 140))
+            # soft fade from the bar into the playfield
+            for i in range(hud_h // 4):
+                alpha = int(110 * (1 - i / (hud_h / 4)))
+                pygame.draw.rect(hud, (11, 15, 22, alpha), (0, hud_h - 2 - i * 4, SCREEN_W, 4))
+            self._hud_surf = hud
+        hud = self._hud_surf.copy()
+        if self._heart_big is None:
+            self._heart_big = (pygame.transform.scale_by(self.bank.heart_full, 2),
+                               pygame.transform.scale_by(self.bank.heart_empty, 2))
+        return hud
+
     def draw_hud(self):
         """Top HUD bar: hearts, level name, stats, message banner."""
-        hud_h = HUD_ROWS * SPRITE_SIZE
-        # translucent bar so the level shows through behind the HUD
-        hud = pygame.Surface((SCREEN_W, hud_h), pygame.SRCALPHA)
-        hud.fill((11, 15, 22, 140))
-        # soft fade from the bar into the playfield
-        for i in range(hud_h // 4):
-            alpha = int(110 * (1 - i / (hud_h / 4)))
-            pygame.draw.rect(hud, (11, 15, 22, alpha), (0, hud_h - 2 - i * 4, SCREEN_W, 4))
+        hud = self._hud_chrome()
 
         # --- hearts row (left side) ---
         hearts = self.player.hearts
-        heart = pygame.transform.scale_by(self.bank.heart_full, 2)
-        heart_empty = pygame.transform.scale_by(self.bank.heart_empty, 2)
+        heart, heart_empty = self._heart_big
         hw = heart.get_width()
         hh = heart.get_height()
-        heart_y = (hud_h // 2) - (hh // 2)
+        heart_y = (HUD_ROWS * SPRITE_SIZE // 2) - (hh // 2)
         for i in range(5):
             frac = max(0.0, min(1.0, hearts - i))
             x = 12 + i * (hw + 8)
@@ -804,7 +884,8 @@ class Game:
                 hud.blit(heart, (x, heart_y))
             elif frac > 0:
                 partial = heart.copy()
-                mask = pygame.Surface((int(hw * frac), hh), pygame.SRCALPHA)
+                mw = max(1, int(hw * frac))
+                mask = pygame.Surface((mw, hh), pygame.SRCALPHA)
                 mask.fill((255, 255, 255, 255))
                 partial.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
                 hud.blit(partial, (x, heart_y))
@@ -837,32 +918,14 @@ class Game:
             self.screen.blit(msg, (SCREEN_W // 2 - msg.get_width() // 2,
                                   SCREEN_H - msg.get_height() - 6))
 
-    def draw_title(self):
-        """Title screen, laid out top-to-bottom in fixed bands so elements
-        never collide: starry sky, title block, hero on a ground strip,
-        story panel, blinking prompt."""
-        screen = self.screen
-        t = pygame.time.get_ticks() / 1000.0
-
-        # --- gradient sky (deep night at top to warm horizon) ---
-        top = (10, 14, 26)
-        bottom = (46, 74, 52)
-        for y in range(0, SCREEN_H, 4):
-            f = y / SCREEN_H
-            col = tuple(int(a + (b - a) * f) for a, b in zip(top, bottom))
-            pygame.draw.rect(screen, col, (0, y, SCREEN_W, 4))
-
-        # --- starfield (deterministic, twinkles slightly; above the title
-        #     block so stars never sit behind text) ---
-        rng = _random.Random(7)
-        for _ in range(80):
-            sx = rng.randint(0, SCREEN_W - 4)
-            sy = rng.randint(0, SCREEN_H // 4)
-            tw = rng.randint(0, 60)
-            if int(t * 2 + tw) % 7 == 0:
-                pygame.draw.rect(screen, (240, 240, 255), (sx, sy, 3, 3))
-            else:
-                pygame.draw.rect(screen, (180, 195, 225), (sx, sy, 2, 2))
+    def _title_static(self):
+        """Pre-render everything on the title screen that never changes:
+        gradient sky, title block, story panel and the scaled hero. Only
+        the twinkling stars, swaying treeline and blinking prompt are
+        drawn per frame on top."""
+        if self._title_layer is not None:
+            return self._title_layer
+        layer = _gradient_surface(SCREEN_W, SCREEN_H, (10, 14, 26), (46, 74, 52))
 
         # --- title block: big gold pixel title, ornamental rule, tagline ---
         title = "MONKEY FAMILY UNITED"
@@ -870,7 +933,7 @@ class Game:
         title_h = 5 * px
         ty = max(40, SCREEN_H // 10)
         tw = text_width_px(title, px)
-        draw_text_px(screen, title, SCREEN_W // 2 - tw // 2, ty, px, GOLD,
+        draw_text_px(layer, title, SCREEN_W // 2 - tw // 2, ty, px, GOLD,
                      shadow=GOLD_SHADOW)
 
         sub = story.TITLE_TAGLINE.upper()
@@ -878,12 +941,12 @@ class Game:
         rule_y = ty + title_h + 16
         rule_w = min(tw, SCREEN_W - 160)
         mid = (GOLD[0] + GOLD_SHADOW[0]) // 2, (GOLD[1] + GOLD_SHADOW[1]) // 2, (GOLD[2] + GOLD_SHADOW[2]) // 2
-        pygame.draw.rect(screen, GOLD_SHADOW,
+        pygame.draw.rect(layer, GOLD_SHADOW,
                          (SCREEN_W // 2 - rule_w // 2, rule_y, rule_w, 2))
-        pygame.draw.rect(screen, mid, (SCREEN_W // 2 - 3, rule_y - 2, 6, 6))
+        pygame.draw.rect(layer, mid, (SCREEN_W // 2 - 3, rule_y - 2, 6, 6))
         sub_y = rule_y + 14
         subw = text_width_px(sub, spx)
-        draw_text_px(screen, sub, SCREEN_W // 2 - subw // 2, sub_y, spx, CREAM,
+        draw_text_px(layer, sub, SCREEN_W // 2 - subw // 2, sub_y, spx, CREAM,
                      shadow=(20, 26, 30))
 
         # --- story panel sits below the title block (never overlaps it) ---
@@ -893,17 +956,48 @@ class Game:
                       max(self.body_font.size(l)[0] for l in lines) + 56)
         panel_h = len(lines) * line_h + 28
         panel_y = sub_y + spx * 5 + 24
-        screen.blit(_panel_surface(panel_w, panel_h),
-                    (SCREEN_W // 2 - panel_w // 2, panel_y))
+        layer.blit(_panel_surface(panel_w, panel_h),
+                   (SCREEN_W // 2 - panel_w // 2, panel_y))
         y = panel_y + 14
         for line in lines:
             txt = self.body_font.render(line.strip(), True, CREAM)
-            screen.blit(txt, txt.get_rect(center=(SCREEN_W // 2,
-                                                  y + txt.get_height() // 2)))
+            layer.blit(txt, txt.get_rect(center=(SCREEN_W // 2,
+                                                 y + txt.get_height() // 2)))
             y += line_h
 
-        # --- hero sprite standing on a silhouette treeline at the bottom;
-        #     the panel is drawn on top of the trees so text stays legible ---
+        # --- hero sprite standing on the bottom ground strip ---
+        hero_src = self.bank.monkey_standing["right"]
+        hero_scale = max(3, min(6, round(SCREEN_W / 240)))
+        hero = pygame.transform.scale_by(hero_src, hero_scale)
+        hero_cy = panel_y + panel_h + (SCREEN_H - 28 - (panel_y + panel_h)) // 2
+
+        # star positions are fixed; the twinkle phase is computed per frame
+        rng = _random.Random(7)
+        stars = [(rng.randint(0, SCREEN_W - 4), rng.randint(0, SCREEN_H // 4),
+                  rng.randint(0, 60)) for _ in range(80)]
+        self._title_layer = (layer, hero, hero_cy, stars)
+        return self._title_layer
+
+    def draw_title(self):
+        """Title screen, laid out top-to-bottom in fixed bands so elements
+        never collide: starry sky, title block, hero on a ground strip,
+        story panel, blinking prompt. The static layers are pre-rendered
+        once; only stars, treeline sway and the prompt are drawn per frame."""
+        screen = self.screen
+        t = pygame.time.get_ticks() / 1000.0
+        layer, hero, hero_cy, stars = self._title_static()
+        screen.blit(layer, (0, 0))
+
+        # --- starfield (deterministic, twinkles slightly; above the title
+        #     block so stars never sit behind text) ---
+        for sx, sy, tw in stars:
+            if int(t * 2 + tw) % 7 == 0:
+                pygame.draw.rect(screen, (240, 240, 255), (sx, sy, 3, 3))
+            else:
+                pygame.draw.rect(screen, (180, 195, 225), (sx, sy, 2, 2))
+
+        # --- hero on a silhouette treeline at the bottom; the panel is
+        #     already baked behind the trees so text stays legible ---
         for i in range(-20, SCREEN_W + 48, 56):
             h = 70 + int(18 * _math.sin(i * 0.04 + t))
             pygame.draw.rect(screen, (8, 16, 12), (i, SCREEN_H - h, 44, h))
@@ -911,11 +1005,6 @@ class Game:
                                 [(i - 8, SCREEN_H - h + 24), (i + 22, SCREEN_H - h - 34),
                                  (i + 52, SCREEN_H - h + 24)])
         pygame.draw.rect(screen, (6, 12, 9), (0, SCREEN_H - 28, SCREEN_W, 28))
-
-        hero_src = self.bank.monkey_standing["right"]
-        hero_scale = max(3, min(6, round(SCREEN_W / 240)))
-        hero = pygame.transform.scale_by(hero_src, hero_scale)
-        hero_cy = panel_y + panel_h + (SCREEN_H - 28 - (panel_y + panel_h)) // 2
         screen.blit(hero, hero.get_rect(center=(SCREEN_W // 2, hero_cy)))
 
         # --- blinking prompt on the ground strip ---
@@ -933,7 +1022,7 @@ class Game:
         everything always fits above the prompt."""
         screen = self.screen
         lvl = story.LEVELS[self.level_index]
-        self._draw_story_backdrop(lvl["theme"])
+        self._draw_story_backdrop(lvl["theme"])  # cached per theme
 
         # --- chapter badge: small gold "CHAPTER n" label above the title ---
         chapter = f"CHAPTER {self.level_index + 1}"
@@ -968,26 +1057,34 @@ class Game:
         max_w = panel_w - 56         # panel padding
         avail_h = SCREEN_H - prompt_reserve - (rule_y + 24) - 24
         font = self.body_font
-        lines = _wrap_text(self.story_text, font, max_w)
-        line_h = font.get_height() + 6
 
-        # if the intro is taller than the panel area, tighten the leading;
-        # never exceed the available height (the panel is clipped, not grown)
-        if len(lines) * line_h + 32 > avail_h:
-            line_h = max(14, (avail_h - 32) // max(1, len(lines)))
-        panel_h = min(len(lines) * line_h + 32, avail_h)
+        # the wrapped, rendered panel only depends on the story text (and
+        # the fixed layout above), so it is built once and re-blitted
+        skey = (self.story_text, self.level_index)
+        panel = self._story_panel.get(skey)
+        if panel is None:
+            lines = _wrap_text(self.story_text, font, max_w)
+            line_h = font.get_height() + 6
+            # if the intro is taller than the panel area, tighten the
+            # leading; never exceed the available height (the panel is
+            # clipped, not grown)
+            if len(lines) * line_h + 32 > avail_h:
+                line_h = max(14, (avail_h - 32) // max(1, len(lines)))
+            panel_h = min(len(lines) * line_h + 32, avail_h)
+            panel_surf = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+            panel_surf.blit(_panel_surface(panel_w, panel_h), (0, 0))
+            y = 16
+            for ln in lines:
+                if not ln:
+                    y += line_h // 2
+                    continue
+                txt = font.render(ln, True, CREAM)
+                panel_surf.blit(txt, (28, y))
+                y += line_h
+            self._story_panel[skey] = panel_surf
+            panel = panel_surf
         panel_y = rule_y + 24
-        screen.blit(_panel_surface(panel_w, panel_h),
-                    (SCREEN_W // 2 - panel_w // 2, panel_y))
-
-        y = panel_y + 16
-        for ln in lines:
-            if not ln:
-                y += line_h // 2
-                continue
-            txt = font.render(ln, True, CREAM)
-            screen.blit(txt, (SCREEN_W // 2 - panel_w // 2 + 28, y))
-            y += line_h
+        screen.blit(panel, (SCREEN_W // 2 - panel_w // 2, panel_y))
 
         # --- blinking prompt ---
         if (pygame.time.get_ticks() // 500) % 2 == 0:
@@ -998,17 +1095,28 @@ class Game:
                          SCREEN_H - 46, ppx, GOLD, shadow=(40, 28, 8))
 
     def _draw_story_backdrop(self, theme_name):
-        """Paint a location-specific horizon behind each chapter card."""
+        """Blit the location-specific horizon behind the chapter card. The
+        backdrop only depends on the theme, so it is painted once per theme
+        into a cached surface and reused on every frame of the card."""
+        cached = self._backdrop_cache.get(theme_name)
+        if cached is None:
+            cached = self._render_story_backdrop(theme_name)
+            self._backdrop_cache[theme_name] = cached
+        self.screen.blit(cached, (0, 0))
+
+    def _render_story_backdrop(self, theme_name):
+        """Paint the story backdrop for one theme into a fresh surface."""
         import random
         from .config import THEMES
 
         palette = THEMES[theme_name]
         sky = palette["sky"]
         ground = palette["wall"]
+        screen = pygame.Surface((SCREEN_W, SCREEN_H))
         for y in range(0, SCREEN_H, 4):
             mix = y / SCREEN_H
             color = tuple(int(a + (b - a) * mix) for a, b in zip(sky, ground))
-            pygame.draw.rect(self.screen, color, (0, y, SCREEN_W, 4))
+            pygame.draw.rect(screen, color, (0, y, SCREEN_W, 4))
 
         horizon = SCREEN_H * 2 // 3
         dark = tuple(channel // 2 for channel in ground)
@@ -1016,47 +1124,48 @@ class Game:
         if theme_name == "jungle":
             for x in range(-30, SCREEN_W + 60, 76):
                 height = rng.randint(120, 260)
-                pygame.draw.rect(self.screen, (28, 44, 32),
+                pygame.draw.rect(screen, (28, 44, 32),
                                  (x + 25, horizon - height // 2, 28, height // 2))
-                pygame.draw.circle(self.screen, dark, (x + 40, horizon - height), 58)
-                pygame.draw.circle(self.screen, palette["floor2"], (x + 16, horizon - height + 14), 34)
+                pygame.draw.circle(screen, dark, (x + 40, horizon - height), 58)
+                pygame.draw.circle(screen, palette["floor2"], (x + 16, horizon - height + 14), 34)
         elif theme_name == "village":
             for x in range(-10, SCREEN_W + 80, 112):
                 width, height = 86, rng.randint(70, 130)
-                pygame.draw.rect(self.screen, palette["floor"], (x, horizon - height, width, height))
-                pygame.draw.polygon(self.screen, (116, 54, 46),
+                pygame.draw.rect(screen, palette["floor"], (x, horizon - height, width, height))
+                pygame.draw.polygon(screen, (116, 54, 46),
                                     [(x - 10, horizon - height), (x + width // 2, horizon - height - 54),
                                      (x + width + 10, horizon - height)])
-                pygame.draw.rect(self.screen, (42, 34, 34),
+                pygame.draw.rect(screen, (42, 34, 34),
                                  (x + width // 2 - 9, horizon - 36, 18, 36))
         elif theme_name == "castle":
             for x in range(-10, SCREEN_W + 90, 130):
                 width, height = 88, rng.randint(130, 220)
-                pygame.draw.rect(self.screen, dark, (x, horizon - height, width, height))
-                pygame.draw.rect(self.screen, palette["wall2"], (x + 16, horizon - height + 26, 12, 24))
+                pygame.draw.rect(screen, dark, (x, horizon - height, width, height))
+                pygame.draw.rect(screen, palette["wall2"], (x + 16, horizon - height + 26, 12, 24))
                 for merlon in range(x, x + width, 28):
-                    pygame.draw.rect(self.screen, dark, (merlon, horizon - height - 18, 16, 22))
+                    pygame.draw.rect(screen, dark, (merlon, horizon - height - 18, 16, 22))
         elif theme_name == "volcano":
             for x in range(-50, SCREEN_W + 100, 190):
                 peak = horizon - rng.randint(150, 300)
-                pygame.draw.polygon(self.screen, dark,
+                pygame.draw.polygon(screen, dark,
                                     [(x - 100, horizon), (x + 70, peak), (x + 230, horizon)])
-                pygame.draw.line(self.screen, (204, 74, 42), (x + 70, peak + 30),
+                pygame.draw.line(screen, (204, 74, 42), (x + 70, peak + 30),
                                  (x + 90, horizon), 4)
         else:
             for x in range(0, SCREEN_W, 74):
                 width, height = rng.randint(48, 70), rng.randint(130, 280)
-                pygame.draw.rect(self.screen, dark, (x, horizon - height, width, height))
+                pygame.draw.rect(screen, dark, (x, horizon - height, width, height))
                 for wx in range(x + 9, x + width - 6, 15):
                     for wy in range(horizon - height + 16, horizon - 18, 28):
                         if rng.random() < 0.62:
-                            pygame.draw.rect(self.screen, (68, 142, 166), (wx, wy, 5, 8))
+                            pygame.draw.rect(screen, (68, 142, 166), (wx, wy, 5, 8))
 
-        pygame.draw.rect(self.screen, palette["floor"], (0, horizon, SCREEN_W, SCREEN_H - horizon))
-        pygame.draw.line(self.screen, palette["floor2"], (0, horizon), (SCREEN_W, horizon), 5)
+        pygame.draw.rect(screen, palette["floor"], (0, horizon, SCREEN_W, SCREEN_H - horizon))
+        pygame.draw.line(screen, palette["floor2"], (0, horizon), (SCREEN_W, horizon), 5)
         haze = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
         haze.fill((palette["sky"][0], palette["sky"][1], palette["sky"][2], 38))
-        self.screen.blit(haze, (0, 0))
+        screen.blit(haze, (0, 0))
+        return screen
 
     def draw_endscreen(self, title, color, hint):
         self.screen.fill((11, 15, 22))
@@ -1072,32 +1181,31 @@ class Game:
         screen = self.screen
         t = pygame.time.get_ticks() / 1000.0
 
-        # warm festive gradient background
-        top = (40, 20, 60)
-        bottom = (90, 60, 30)
-        for y in range(0, SCREEN_H, 4):
-            f = y / SCREEN_H
-            col = tuple(int(a + (b - a) * f) for a, b in zip(top, bottom))
-            pygame.draw.rect(screen, col, (0, y, SCREEN_W, 4))
+        # warm festive gradient background (pre-rendered once)
+        if self._party_bg is None:
+            bg = _gradient_surface(SCREEN_W, SCREEN_H, (40, 20, 60), (90, 60, 30))
+            # ground band (party lawn)
+            pygame.draw.rect(bg, (46, 82, 50), (0, SCREEN_H - 90, SCREEN_W, 90))
+            pygame.draw.rect(bg, (58, 100, 60), (0, SCREEN_H - 90, SCREEN_W, 8))
+            self._party_bg = bg
+        screen.blit(self._party_bg, (0, 0))
 
-        # ground band (party lawn)
-        pygame.draw.rect(screen, (46, 82, 50), (0, SCREEN_H - 90, SCREEN_W, 90))
-        pygame.draw.rect(screen, (58, 100, 60), (0, SCREEN_H - 90, SCREEN_W, 8))
-
-        # falling confetti (deterministic, animated by time)
-        import random as _random
-        rng = _random.Random(99)
         colors = [(226, 182, 66), (178, 54, 48), (90, 200, 230),
                   (110, 74, 140), (240, 228, 190)]
-        for i in range(80):
-            cx0 = rng.randint(0, SCREEN_W)
-            speed = rng.uniform(40, 120)
-            cy = (rng.randint(0, SCREEN_H) + int(t * speed)) % SCREEN_H
+
+        # falling confetti (deterministic base positions, animated by time)
+        if self._party_confetti is None:
+            rng = _random.Random(99)
+            self._party_confetti = [(rng.randint(0, SCREEN_W), rng.randint(0, SCREEN_H),
+                                     rng.uniform(40, 120)) for _ in range(80)]
+        for i, (cx0, cy0, speed) in enumerate(self._party_confetti):
+            cy = (cy0 + int(t * speed)) % SCREEN_H
             col = colors[i % len(colors)]
             wob = int(6 * _math.sin(t * 3 + i))
             pygame.draw.rect(screen, col, (cx0 + wob, cy, 6, 6))
 
-        # firework bursts (rings of dots expanding and fading)
+        # firework bursts (rings of dots expanding and fading; dots are
+        # drawn straight onto the screen — no per-frame surface allocation)
         for f in range(3):
             period = 2.4
             phase = (t + f * 0.8) % period
@@ -1105,14 +1213,12 @@ class Game:
             fy = SCREEN_H * 0.28
             rad = int(phase * 120)
             alpha = max(0, 255 - int(phase * 120))
-            burst = pygame.Surface((rad * 2 + 8, rad * 2 + 8), pygame.SRCALPHA)
             col = colors[(f * 2) % len(colors)]
             for k in range(12):
                 ang = k * (_math.pi / 6)
-                px = int(rad + 4 + _math.cos(ang) * rad)
-                py = int(rad + 4 + _math.sin(ang) * rad)
-                pygame.draw.circle(burst, col + (min(255, alpha),), (px, py), 5)
-            screen.blit(burst, (fx - rad - 4, fy - rad - 4))
+                px = int(fx + 4 + _math.cos(ang) * rad)
+                py = int(fy + 4 + _math.sin(ang) * rad)
+                pygame.draw.circle(screen, col + (min(255, alpha),), (px, py), 5)
 
         # bunting / streamers across the top
         for x in range(0, SCREEN_W, 40):
@@ -1184,48 +1290,43 @@ class Game:
         screen = self.screen
         t = elapsed
 
-        # sky gradient (golden hour)
-        top = (120, 170, 220)
-        bottom = (240, 200, 130)
-        for y in range(0, SCREEN_H, 4):
-            f = y / SCREEN_H
-            col = tuple(int(a + (b - a) * f) for a, b in zip(top, bottom))
-            pygame.draw.rect(screen, col, (0, y, SCREEN_W, 4))
-
-        # sun
-        pygame.draw.circle(screen, (255, 230, 140), (SCREEN_W - 140, 120), 56)
-        pygame.draw.circle(screen, (255, 245, 200), (SCREEN_W - 140, 120), 40)
-
-        # rolling field
+        # sky, sun, field, path and yurt are static: pre-rendered once
+        if self._home_bg is None:
+            bg = _gradient_surface(SCREEN_W, SCREEN_H, (120, 170, 220), (240, 200, 130))
+            # sun
+            pygame.draw.circle(bg, (255, 230, 140), (SCREEN_W - 140, 120), 56)
+            pygame.draw.circle(bg, (255, 245, 200), (SCREEN_W - 140, 120), 40)
+            # rolling field
+            ground_y = SCREEN_H - 150
+            pygame.draw.rect(bg, (96, 138, 74), (0, ground_y, SCREEN_W, SCREEN_H - ground_y))
+            pygame.draw.rect(bg, (120, 160, 88), (0, ground_y, SCREEN_W, 10))
+            # dirt path leading to the yurt
+            path_cx = SCREEN_W - 220
+            for y in range(ground_y, SCREEN_H, 6):
+                f = (y - ground_y) / max(1, SCREEN_H - ground_y)
+                w = int(40 + 200 * f)
+                pygame.draw.rect(bg, (168, 140, 90), (path_cx - w // 2, y, w, 6))
+            # the family home: a yurt at the end of the path (scaled once)
+            yurt = self.bank.yurt
+            self._big_yurt = pygame.transform.scale(
+                yurt, (yurt.get_width() * 4, yurt.get_height() * 4))
+            bg.blit(self._big_yurt, (path_cx - self._big_yurt.get_width() // 2,
+                                     ground_y - self._big_yurt.get_height() + 40))
+            # grass tuft + flower base positions (deterministic; sway per frame)
+            rng = _random.Random(7)
+            self._home_tufts = [(rng.randint(0, SCREEN_W - 8),
+                                 rng.randint(ground_y + 14, SCREEN_H - 14))
+                                for _ in range(60)]
+            self._home_bg = bg
+        screen.blit(self._home_bg, (0, 0))
         ground_y = SCREEN_H - 150
-        pygame.draw.rect(screen, (96, 138, 74), (0, ground_y, SCREEN_W, SCREEN_H - ground_y))
-        pygame.draw.rect(screen, (120, 160, 88), (0, ground_y, SCREEN_W, 10))
-        # grass tufts + flowers (deterministic)
-        import random as _random
-        rng = _random.Random(7)
-        for i in range(60):
-            gx = rng.randint(0, SCREEN_W - 8)
-            gy = rng.randint(ground_y + 14, SCREEN_H - 14)
+
+        # swaying grass tufts + flowers on top of the pre-rendered field
+        for i, (gx, gy) in enumerate(self._home_tufts):
             sway = int(3 * _math.sin(t * 2 + i))
             pygame.draw.rect(screen, (58, 100, 60), (gx + sway, gy, 4, 10))
             if i % 5 == 0:
                 pygame.draw.circle(screen, (226, 182, 66), (gx + 2, gy - 4), 4)
-
-        # dirt path leading to the yurt
-        path_cx = SCREEN_W - 220
-        for y in range(ground_y, SCREEN_H, 6):
-            f = (y - ground_y) / max(1, SCREEN_H - ground_y)
-            w = int(40 + 200 * f)
-            pygame.draw.rect(screen, (168, 140, 90),
-                             (path_cx - w // 2, y, w, 6))
-
-        # the family home: a yurt at the end of the path
-        yurt = self.bank.yurt
-        yscale = 4
-        big_yurt = pygame.transform.scale(yurt, (yurt.get_width() * yscale,
-                                                 yurt.get_height() * yscale))
-        screen.blit(big_yurt, (path_cx - big_yurt.get_width() // 2,
-                               ground_y - big_yurt.get_height() + 40))
 
         # the family walks home, single file, toward the yurt.
         # progress 0..1 over the 6 second walk phase
@@ -1269,14 +1370,14 @@ class Game:
         t = pygame.time.get_ticks() / 1000.0
         screen.fill((11, 15, 22))
 
-        # gentle starfield
-        import math as _math
-        import random as _random
-        rng = _random.Random(5)
-        for i in range(70):
-            sx = rng.randint(0, SCREEN_W)
-            sy = rng.randint(0, SCREEN_H)
-            tw = 0.5 + 0.5 * _math.sin(t * 2 + i)
+        # gentle starfield (base positions seeded once; twinkle per frame)
+        if self._end_stars is None:
+            rng = _random.Random(5)
+            self._end_stars = [(rng.randint(0, SCREEN_W), rng.randint(0, SCREEN_H))
+                               for _ in range(70)]
+        sin = _math.sin
+        for i, (sx, sy) in enumerate(self._end_stars):
+            tw = 0.5 + 0.5 * sin(t * 2 + i)
             col = (int(120 + 115 * tw),) * 3
             pygame.draw.rect(screen, col, (sx, sy, 3, 3))
 
