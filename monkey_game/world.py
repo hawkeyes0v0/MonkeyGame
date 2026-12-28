@@ -51,6 +51,10 @@ SAFE_BAND = 14  # depth in tiles of the enemy-free spawn / exit safe areas
 # minimum distance (tiles) from the player spawn: poachers never spawn
 # inside this radius around the hero, only beyond the SAFE_BAND middle band
 ENEMY_MIN_SPAWN_DIST = 22
+# minimum distance (tiles) from the player spawn: cages are never placed
+# inside this radius, so family cages are always a real journey into the
+# middle band instead of sitting on the spawn's doorstep
+CAGE_MIN_SPAWN_DIST = 22
 # the walking route from the spawn to each cage must be at least this many
 # tiles wide: cages are placed only on tiles that belong to a corridor of
 # this width (see _wide_reachable_from)
@@ -880,19 +884,51 @@ def build_level(theme_name, seed=None, level_index=0):
     if not open_reach:
         open_reach = reachable
     # only clean floor: a cage must never sit on (or beside) a hazard tile,
-    # otherwise rescuing family would be a war of attrition
+    # otherwise rescuing family would be a war of attrition. Cages also stay
+    # CAGE_MIN_SPAWN_DIST tiles away from the spawn so the family is never
+    # found right next to the hero's starting point (each fallback tier
+    # relaxes the distance guard before giving up on it entirely).
+    def _cage_ok(y, x, min_dist):
+        return (math.hypot(y - spawn[0], x - spawn[1]) >= min_dist
+                and (y, x) in open_reach
+                and g.cells[y][x] == FLOOR and g.decor[y][x] == 0)
+
     cage_candidates = [(y, x) for (y, x) in floors
-                       if (y, x) in open_reach
-                       and g.cells[y][x] == FLOOR and g.decor[y][x] == 0]
+                       if _cage_ok(y, x, CAGE_MIN_SPAWN_DIST)]
     if not cage_candidates:
-        cage_candidates = [(y, x) for (y, x) in floors if (y, x) in open_reach]
+        cage_candidates = [(y, x) for (y, x) in floors
+                           if _cage_ok(y, x, ENEMY_MIN_SPAWN_DIST - 4)]
+    if not cage_candidates:
+        cage_candidates = [(y, x) for (y, x) in floors
+                           if (y, x) in open_reach and g.cells[y][x] == FLOOR
+                           and g.decor[y][x] == 0]
+    if not cage_candidates:
+        cage_candidates = [(y, x) for (y, x) in floors
+                           if (y, x) in open_reach]
     if not cage_candidates:
         cage_candidates = [(y, x) for (y, x) in floors if (y, x) in reachable]
     if not cage_candidates:
         cage_candidates = floors
+    # prefer candidates that are also far from the level's END safe area:
+    # the cage journey should span most of the trail, not end at the far
+    # side. The distance guard is relaxed only if nothing qualifies.
+    # (spine points are (x, y); grid coords are (y, x))
+    end_x, end_y = _safe_zones(spine)[1]
+    cage_candidates = ([(y, x) for (y, x) in cage_candidates
+                       if math.hypot(y - end_y, x - end_x)
+                       >= CAGE_MIN_SPAWN_DIST]
+                      or cage_candidates)
+
+    placed = []
     for i in range(cage_targets):
-        y, x = rng.choice(cage_candidates)
+        # pick a candidate that also keeps the two cages apart from each
+        # other, so one cage does not instantly unlock both rescues
+        for _attempt in range(50):
+            y, x = rng.choice(cage_candidates)
+            if all(math.hypot(y - cy, x - cx) >= 12 for cy, cx in placed):
+                break
         y, x = _snap_to_open(g, y, x)
+        placed.append((y, x))
         cages.append((y, x))
         g.cells[y][x] = FLOOR  # cage tile drawn separately; keep walkable floor
 

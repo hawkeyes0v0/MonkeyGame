@@ -182,7 +182,8 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   it names the regions the map contains (where the two family cages may hide)
   and where the boss — and his exit portal — await (the far end of the trail).
   A cage is never placed on or beside a hazard, so every rescue approach is
-  safe.
+  safe, and cages always spawn a good distance from the starting point —
+  rescuing family is always a journey into the middle of the level.
 - Walk with **Arrow keys / WASD**. The monkey walks slightly **faster than
   any poacher** — even a chasing one — so you can always break away on open
   ground. Touch a **golden cage** to rescue that family member — rescued
