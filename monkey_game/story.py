@@ -1,4 +1,4 @@
-"""The story of Monkey Family Rescue: The Great Poacher Trail.
+"""The story of Monkey Family United: The Moon Banana Quest.
 
 WHY THE POACHERS TOOK THE FAMILY (the full storyline, now with extra silliness):
 
@@ -227,7 +227,7 @@ PSI_MOVES = [
 ]
 
 # Flavor text for the title screen (family-first, extra silly)
-TITLE_TAGLINE = "The Monkey Family vs. the Poachers"
+TITLE_TAGLINE = "The Monkey Family's Great Moon Banana Quest"
 TITLE_STORY = (
     "The poachers came in the night and took your family —\n"
     "mother, father, sister, brother and baby — down the\n"

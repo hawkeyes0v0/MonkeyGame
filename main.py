@@ -1,4 +1,4 @@
-"""Monkey Family Rescue: The Great Poacher Trail — EarthBound-style RPG entry point.
+"""Monkey Family United: The Moon Banana Quest — EarthBound-style RPG entry point.
 
 Run with:  python main.py
 """
@@ -17,7 +17,7 @@ from monkey_game.game import Game
 
 def main():
     pygame.init()
-    pygame.display.set_caption("Monkey Family Rescue: The Great Poacher Trail")
+    pygame.display.set_caption("Monkey Family United: The Moon Banana Quest")
     # high-definition window: render at the native resolution and let the
     # window manager scale it (falls back to the native size on small screens)
     flags = pygame.SCALED | pygame.RESIZABLE

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Universal launch script for Monkey Family Rescue — Windows, macOS and Linux.
+"""Universal launch script for Monkey Family United: The Moon Banana Quest — Windows, macOS and Linux.
 
 It locates the repo from wherever it is invoked, checks the Python version,
 installs the single dependency (pygame) into a private venv the first time,

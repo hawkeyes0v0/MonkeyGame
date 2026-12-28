@@ -1,4 +1,4 @@
-# 🐒 Monkey Family Rescue: The Great Poacher Trail
+# 🐒 Monkey Family United: The Moon Banana Quest
 
 A Python/pygame action-adventure game in the style of GBA-era **The Legend of
 Zelda**, with an EarthBound/Mother story (and a comedian's script). Play as a

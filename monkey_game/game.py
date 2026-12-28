@@ -811,7 +811,7 @@ class Game:
 
         # --- big title in the pixel font with a gold drop shadow ---
         # (family-first title: the game is about rescuing the monkey family)
-        title = "MONKEY FAMILY RESCUE"
+        title = "MONKEY FAMILY UNITED"
         # responsive px size: never wider than the screen
         px = max(4, min(9, (SCREEN_W - 80) // (len(title) * 6)))
         tw = text_width_px(title, px)

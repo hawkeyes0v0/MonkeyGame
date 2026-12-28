@@ -1,1 +1,1 @@
-"""Monkey Family Rescue: The Great Poacher Trail — a GBA/Zelda-style action game in pygame."""
+"""Monkey Family United: The Moon Banana Quest — a GBA/Zelda-style action game in pygame."""
