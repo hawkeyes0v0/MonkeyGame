@@ -2,8 +2,8 @@
 
 All sprites are defined as small character grids and converted to surfaces,
 so the game has zero external asset dependencies. The monkey hero and his
-family share the SAME quadruped design (body on all fours, curly tail);
-family members are recolored variants.
+family share the SAME realistic-monkey design (rounded head with ears,
+peach face, slim body); family members are recolored variants.
 """
 
 import pygame
@@ -11,7 +11,7 @@ import random
 
 from .config import (
     BLACK, WHITE, CREAM, RED, RED_DARK, GOLD, GOLD_DARK, BLUE, BLUE_DARK,
-    SKIN, FUR, FUR_DARK, FUR_LIGHT, GREEN, GREEN_DARK, GREY, GREY_LIGHT,
+    SKIN, FACE, FUR, FUR_DARK, FUR_LIGHT, GREEN, GREEN_DARK, GREY, GREY_LIGHT,
     PURPLE, ORANGE, LAVA, LAVA_DARK, CYAN, TILE, SCALE,
     OUTLINE, BROWN, BROWN_DARK, BROWN_LIGHT, STONE, STONE_LIGHT,
     LEAF_LIGHT, LEAF_DARK,
@@ -133,140 +133,126 @@ def text_width_px(text, px):
 
 
 # ---------------------------------------------------------------------------
-# Monkey hero (and family) — a macaque on all fours: broad peach muzzle and
-# brow with short cheek fur, small black beady eyes, and a tail that sweeps
-# up in a 1.5-coil spiral. 26x16 grids; 'D' doubles as the chunky outline
-# AND the beady eyes, so the family recolors never tint the pupils:
-#   D outline/beady eye   F fur   E fur shade   L light fur (brow/rump sheen)
-#   S peach macaque muzzle/belly   N nostrils                     . transparent
-# The tail coil is drawn on the left edge (rear, facing right) and on the
-# right edge in the back view, so both side views stay distinct.
+# Monkey hero (and family) — a REAL monkey: rounded head with a heavy brow
+# ridge, prominent round ears, a peach face patch and muzzle, small beady
+# eyes with a light glint, a slim body with a light chest/belly, long arms
+# that reach past the hips, and a LONG thin tail that sweeps up from the
+# rear in a curve. 26x16 grids; 'D' is the warm-near-black outline AND the
+# eyes, so family recolors never tint the pupils:
+#   D outline/eye       F fur        E fur shade (limbs/flanks)
+#   L light fur (brow/crown sheen)   S peach face/muzzle/chest/belly
+#   N nostril dots      . transparent
+# The tail is drawn inline per direction (never a separate block): it rises
+# from the rump on the rear side of each side view and from the right side
+# of the back view.
 # ---------------------------------------------------------------------------
 
-# 1.5-coil spiral tail (left/rear edge, facing right): the stem arcs up from
-# the rump, then curls over the top-left and spirals clockwise with a cream
-# tuft 'S' capping the tip. Reference block only; the actual coils are
-# hand-drawn inline in each direction grid. Rows are read top-to-bottom.
-_TAIL_SPIRAL = (
-    ".....SS...",   # cream tip tuft
-    "..DDDDD...",
-    ".DFF...D..",   # stem arcs up from the rump
-    "DFF....D..",
-    "DFF....D..",
-    "DFF...DD..",   # curl: up the left, over the top
-    ".DFF.DD...",
-    "..DFFFD...",   # down the right, curving back left
-    "...DDD....",
-)
-
-# right-facing standing pose (facing right = +x): head on the right with the
-# peach muzzle forward, legs below, spiral tail rising off the left (rear).
+# right-facing standing pose (facing right = +x): head up on the right with
+# the peach face and a round ear, long arm hanging down, slim body, and the
+# long tail arcing up off the left (rear).
 MONKEY_RIGHT = [
     "..........................",
-    ".........DDDDDD...........",
-    ".....SS..DFFFFLD..........",
-    "..DDDDD.DFFFFLSDSD........",
-    ".DFF...DFFFFFSSSD.........",
-    "DFF....DFFFFFFSD..........",
-    "DFF....DFFFFFFSD..........",
-    "DFF...DFFFFFFFD...........",
-    ".DFF.DFFFFFFFFD...........",
-    "..DFFDFFFFFFFFFFD.........",
-    "...DDFFFFFFFFFFFD.........",
-    "....DDFFFFFFFFFFD.........",
-    "...DDFFFFFFFFFFFDD........",
-    "...DFF.DFF.DFFF.DD........",
-    "...DD..DDD.DDD..DD........",
+    ".........DDDDD............",
+    "........DFFFFD.DD.........",
+    ".......DFFSSD.DFFD........",
+    ".......DFFSSD.DFFD........",
+    "........DFFD.DD...........",
+    ".......DFFFFFFD...........",
+    "....DD.DFFFFFFD...........",
+    "...DFF.DFFFFFFD...........",
+    "...DFF..DFFFFD............",
+    "...DFF..DFFFFD............",
+    "....DD..DFFFD.............",
+    "........DFFFD.............",
+    ".......DFF.DFD............",
+    ".......DD...DD............",
     "..........................",
 ]
 
-# front view: macaque face front-and-center — peach muzzle 'S', small beady
-# 'D' eyes and nostril dots 'N' — with the spiral tail peeking over the left
-# shoulder.
+# front view: the peach face front-and-center under the brow with small
+# beady eyes and nostrils, round ears out to the sides, arms at the
+# sides, legs below.
 MONKEY_DOWN = [
-    "........DDDDDD............",
-    "..DD...DFFFFLD............",
-    ".DFFD.DFFFFSSD............",
-    "DFF..DFFFFSSSD............",
-    "DFF...DFFDSSDFSD..........",
-    "DFF...DFFNSDNFD...........",
-    "DFF...DFFFFSSSD...........",
-    ".DFF..DFFFFFFFD...........",
-    "..DFFDFFFFFFFFD...........",
-    "...DDFFFFFFFFFFD..........",
-    "....DFFFFFFFFFFFFD........",
-    "...DFFFFFFFFFFFFFFD.......",
-    "...DFFDFFFFFFFFDFFD.......",
-    "...DFF.DFFFFDFF..FFD......",
-    "...DD..DDD..DD...DD.......",
+    ".......DDDDDDD............",
+    "......DFFLDFFD............",
+    ".....DFFSSSSFD............",
+    ".....DFFSNNSFD............",
+    ".....DFFSSSSFD............",
+    "......DFFFFFFD............",
+    "....DFFFFFFFFFD...........",
+    "...DFFDFFFFDFFD...........",
+    "...DFF.DFFFD.FFD..........",
+    "....DD.DFFFD..DD..........",
+    ".......DFFFD..............",
+    "......DFF.FFD.............",
+    "......DD...DD.............",
+    "..........................",
+    "..........................",
     "..........................",
 ]
 
-# back view: short-furred head (no face) with an 'L' sheen band, plus the
-# spiral tail on the right edge: it arcs up from the rump and coils in a
-# 1.5-turn spiral (up-left-down-right-back-left), cream tuft 'S' on the tip.
+# back view: rounded head seen from behind with a light crown sheen 'L',
+# no face, ears peeking out, arms at the sides.
 MONKEY_UP = [
+    ".......DDDDDDD............",
+    "......DFFLLFFD............",
+    ".....DFFFFFFFD............",
+    ".....DFFFFFFFD............",
+    ".....DFFFFFFFD............",
+    "......DFFFFFFD............",
+    "....DFFFFFFFFFD...........",
+    "...DFFDFFFFDFFD...........",
+    "...DFF.DFFFD.FFD..........",
+    "....DD.DFFFD..DD..........",
+    ".......DFFFD..............",
+    "......DFF.FFD.............",
+    "......DD...DD.............",
     "..........................",
-    "........DDDDDD............",
-    ".....DD.DFFFFFFD..........",
-    "....DFF.DFFFFELD..........",
-    "....DFF.DFFFFFFD...SS.....",
-    "....DFF.DFFFFFFD..DDDDD...",
-    "....DFF.DFFFFFFD.DFF...D..",
-    "....DFF.DFFFFFFD.DFF...D..",
-    "....DFF.DFFFFFFD.DFF..DD..",
-    "....DFF..DFFFFFD..DFFFD...",
-    ".....DD.DFFFFFD....DDD....",
-    ".....DFFFFFFFFFD..........",
-    ".....DFFFFFFFFFD..........",
-    ".....DFFFFFFFFFFD.........",
-    ".....DFF.DFFFFDFFD........",
-    ".....DD..DDD..DD..DD......",
+    "..........................",
+    "..........................",
 ]
 
 # mid-stride variants (frame 1 of the walk cycle): legs scissor.
 MONKEY_RIGHT_WALK = [
     "..........................",
-    ".........DDDDDD...........",
-    ".....SS..DFFFFLD..........",
-    "..DDDDD.DFFFFLSDSD........",
-    ".DFF...DFFFFFSSSD.........",
-    "DFF....DFFFFFFSD..........",
-    "DFF....DFFFFFFSD..........",
-    "DFF...DFFFFFFFD...........",
-    ".DFF.DFFFFFFFFD...........",
-    "..DFFDFFFFFFFFFFD.........",
-    "...DDFFFFFFFFFFFD.........",
-    "....DDFFFFFFFFFFD.........",
-    "...DDFFFFFFFFFFFDD........",
-    "...DFF.DFF.DFFFFD.........",
-    "...DD..DDDDD.DDDDD........",
+    ".........DDDDD............",
+    "........DFFFFD.DD.........",
+    ".......DFFSSD.DFFD........",
+    ".......DFFSSD.DFFD........",
+    "........DFFD.DD...........",
+    ".......DFFFFFFD...........",
+    "....DD.DFFFFFFD...........",
+    "...DFF.DFFFFFFD...........",
+    "...DFF..DFFFFD............",
+    "...DFF..DFFFFD............",
+    "....DD..DFFFD.............",
+    "........DFFFD.............",
+    ".......DFF..FD............",
+    ".......DD..DD.............",
     "..........................",
 ]
 
 MONKEY_DOWN_WALK = [
-    "........DDDDDD............",
-    "..DD...DFFFFLD............",
-    ".DFFD.DFFFFSSD............",
-    "DFF..DFFFFSSSD............",
-    "DFF...DFFDSSDFSD..........",
-    "DFF...DFFNSDNFD...........",
-    "DFF...DFFFFSSSD...........",
-    ".DFF..DFFFFFFFD...........",
-    "..DFFDFFFFFFFFD...........",
-    "...DDFFFFFFFFFFD..........",
-    "....DFFFFFFFFFFFFD........",
-    "...DFFFFFFFFFFFFFFD.......",
-    "...DFFDFFFFFFFFDFFD.......",
-    "...DFF.DFFFFDFF...FFD.....",
-    "...DD..DDD..DD....DD......",
+    ".......DDDDDDD............",
+    "......DFFLDFFD............",
+    ".....DFFSSSSFD............",
+    ".....DFFSNNSFD............",
+    ".....DFFSSSSFD............",
+    "......DFFFFFFD............",
+    "....DFFFFFFFFFD...........",
+    "...DFFDFFFFDFFD...........",
+    "...DFF.DFFFD.FFD..........",
+    "....DD.DFFFD..DD..........",
+    ".......DFFFD..............",
+    "......DFF...FFD...........",
+    "......DD.....DD...........",
+    "..........................",
+    "..........................",
     "..........................",
 ]
 
-# grid-shape self-check: the tail block is 10 wide and 9 tall, and every
-# direction grid is 16 rows of exactly 26 chars (surf_from_grid trusts rows).
-assert all(len(r) == 10 for r in _TAIL_SPIRAL)
-assert len(_TAIL_SPIRAL) == 9
+# grid-shape self-check: every direction grid is 16 rows of exactly 26 chars
+# (surf_from_grid trusts rows).
 for _g in (MONKEY_RIGHT, MONKEY_DOWN, MONKEY_UP,
            MONKEY_RIGHT_WALK, MONKEY_DOWN_WALK):
     assert len(_g) == 16 and all(len(r) == 26 for r in _g), _g[0]
@@ -1135,9 +1121,8 @@ class SpriteBank:
 
     def __init__(self):
         s = SCALE
-        # monkey sprites: 26x16 macaque grid at 3px/char = 78x48, keeping the 48px
-        # sprite height the rest of the game assumes while the new
-        # quadruped silhouette gets the full width.
+        # monkey sprites: 26x16 realistic-monkey grid at 3px/char = 78x48,
+        # keeping the 48px sprite height the rest of the game assumes.
         s2 = max(1, round(TILE * SCALE / 16))
         # poachers stay at the original character scale
         s_char = max(SCALE, round(1.5 * TILE * SCALE / 16))
@@ -1617,11 +1602,13 @@ class SpriteBank:
 
     @staticmethod
     def _monkey_map(fur, dark, accent_color=None):
-        # Macaque design: 'D' is the universal warm-near-black, used as
-        # both the chunky outline and the small beady eyes so family
-        # recolors never tint the pupils. 'S' peach muzzle, 'L' sheen.
+        # Realistic monkey design: 'D' is the universal warm-near-black,
+        # used as both the chunky outline and the beady eyes so family
+        # recolors never tint the pupils. 'S' is the peach face/muzzle/
+        # chest patch, 'E' darker limb/fur shading, 'L' the crown/brow
+        # sheen, 'N' the nostril dots.
         cmap = {
-            "F": fur, "D": BLACK, "S": SKIN, "N": (46, 30, 24),
+            "F": fur, "D": BLACK, "S": FACE, "E": dark, "N": (46, 30, 24),
             "L": FUR_LIGHT, ".": None, " ": None,
         }
         if accent_color is not None:

@@ -2,8 +2,8 @@
 
 A Python/pygame action-adventure game in the style of GBA-era **The Legend of
 Zelda**, with an EarthBound/Mother story (and a comedian's script). Play as a
-young monkey — on all fours, with a famously curly tail he insists is "a
-feature" — whose family (mother, father, sister, brother and baby, all sharing
+young monkey — with a light peach face, round ears and a slim, quick body —
+whose family (mother, father, sister, brother and baby, all sharing
 his design) is taken by poachers down the **Great Poacher Trail**. Chase them
 through five diverse lands, rescue your family, throw coconuts at poachers,
 and defeat the Poacher King — who built his Press of Infinite Greed without

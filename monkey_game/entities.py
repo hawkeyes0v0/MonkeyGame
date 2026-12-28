@@ -1,4 +1,4 @@
-"""Game entities: the quadruped monkey hero, poachers, projectiles, pickups."""
+"""Game entities: the monkey hero, poachers, projectiles, pickups."""
 
 import math
 import random
@@ -113,7 +113,7 @@ class Entity(pygame.sprite.Sprite):
 
 
 class Monkey(Entity):
-    """The hero: a young monkey on all fours with a curly tail."""
+    """The hero: a young monkey with a light peach face and a slim body."""
 
     def __init__(self, game, ty, tx):
         super().__init__(game, ty, tx)
