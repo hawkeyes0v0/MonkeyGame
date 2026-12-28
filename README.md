@@ -183,8 +183,10 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   and where the boss — and his exit portal — await (the far end of the trail).
   A cage is never placed on or beside a hazard, so every rescue approach is
   safe.
-- Walk with **Arrow keys / WASD**. Touch a **golden cage** to rescue that family
-  member — rescued family follow you in a line, EarthBound-style.
+- Walk with **Arrow keys / WASD**. The monkey walks slightly **faster than
+  any poacher** — even a chasing one — so you can always break away on open
+  ground. Touch a **golden cage** to rescue that family member — rescued
+  family follow you in a line, EarthBound-style.
 - **Win condition per level: defeat the level's boss and rescue 2 family
   members.** The **exit portal opens on the tile where the boss dies** — and
   it only appears once both conditions are met, opening the way to the next
