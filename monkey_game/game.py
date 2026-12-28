@@ -419,7 +419,7 @@ class Game:
         """Spawn a coconut projectile in the direction the hero faces.
         Rate-limited by a cooldown."""
         now = pygame.time.get_ticks()
-        if now - self.last_coconut < 350:
+        if now - self.last_coconut < 175:
             return
         self.last_coconut = now
         ty, tx = self.player.tile_pos

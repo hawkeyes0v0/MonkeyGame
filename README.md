@@ -203,7 +203,7 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   first hit. Durability scales with threat level: **machete** poachers fall
   in **2 hits**, **rifle** poachers in **3**, and the **boss** soaks **4**
   (each thrown coconut deals 1 damage).
-- Defeat poachers by **throwing coconuts** (Z/X/Space, 350 ms cooldown; the
+- Defeat poachers by **throwing coconuts** (Z/X/Space, 175 ms cooldown; the
   coconut flies 3x faster than a walking pace and falls out of the air after
   15 tiles) or by
   luring them into hazards. Each kill grants +1 PSI.
