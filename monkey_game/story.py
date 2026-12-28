@@ -1,49 +1,67 @@
-"""The story of Monkey Quest.
+"""The story of Monkey Family Rescue: The Great Poacher Trail.
 
-WHY THE POACHERS TOOK THE FAMILY (the full storyline):
+WHY THE POACHERS TOOK THE FAMILY (the full storyline, now with extra silliness):
 
     Grandmother Maple kept the family's most precious heirloom: the MOON BANANA,
     a silver-fleshed banana said to grant one wish to any who share it. The
     Poacher King — a greedy badger lord from the Smog City — heard the legend
-    and wanted the Moon Banana to power his smog machines and enslave the
-    forest tribes.
+    and wanted the Moon Banana to power his smog machines. (The plan was
+    honestly terrible: he intended to power a machine whose only job is
+    making more badgers.)
 
-    He sent his Poacher Bosses ahead of him along the Great Poacher Trail:
+    He sent his Poacher Bosses ahead of him along the Great Poacher Trail,
+    but the Bosses were busy arguing over who deserved the credit:
       1. THE JUNGLE — poachers cut the family's home from the ancient trees and
          netted mother, father, sister, brother and baby banana as they slept.
+         Mother's nightlight still glows in the cage. She left it on purpose —
+         as a hint — because she is a better planner than she lets on.
       2. THE VILLAGE — the Trail passed through Kappa-Village, where friendly
-         villagers tried to help and were roundhouse-kicked by the Poacher
-         Captain. The family was held in the village pen while the Bosses
-         argued over who would claim the Moon Banana.
-      3. THE CASTLE — the Poacher Boss, Baron Lard, kept the family in the
-         castle dungeon, fat and safe, while he hunted for the Moon Banana
-         himself. Baron Lard is the weakest of the Bosses but wears armor.
+         villagers tried to help and were politely but firmly roundhouse-kicked
+         by the Poacher Captain. The family was held in the village pen while
+         the Bosses held a rock-paper-scissors tournament to decide who would
+         claim the Moon Banana. The Captain lost. He is still sulking.
+      3. THE CASTLE — Baron Lard kept the family in the castle dungeon, fat,
+         safe and force-fed nothing BUT bananas (a tragic situation for a
+         monkey, a dream come true for everyone else). He is the weakest of
+         the Bosses but wears armor he bought one size too small, online.
       4. THE VOLCANO — Madame Cinder, the fire-blessed Poacher Queen, took the
          family deeper, into the magma fortress, believing the Moon Banana's
-         power could feed her furnace for a hundred years.
+         power could feed her furnace for a hundred years. It mostly just made
+         the furnace smell like bananas.
       5. THE SMOG CITY — finally the Poacher King himself carried the family
          to his tower in the city of eternal smog, planning to squeeze the
-         Moon Banana in his Press of Infinite Greed.
+         Moon Banana in his Press of Infinite Greed, a machine he assembled
+         without instructions because "the instructions came second".
 
-    The hero — a young monkey on all fours with a famously curly tail — woke
-    to an empty home with only a single silver banana peel where the family
-    had slept. He follows the Great Poacher Trail through all five lands,
-    rescuing his family one level at a time, learning PSI moves from spirit
-    trees, and finally confronting the Poacher King in the Smog City.
+    The hero — a young monkey on all fours with a famously curly tail that
+    he insists is "a feature" — woke to an empty home with only a single
+    silver banana peel where the family had slept, plus a note from his
+    mother that read: "Follow the peel. Also, bring snacks." He follows the
+    Great Poacher Trail through all five lands, rescuing his family one level
+    at a time, learning PSI moves from spirit trees (they owe him money), and
+    finally confronting the Poacher King in the Smog City.
 
     Each level's win condition is to rescue TWO family members from their
     cages — that opens the exit door to the next land. Free them all across
     the five levels and the family is reunited — but only by defeating the
     Poacher King in the final level does the Moon Banana's wish get used:
-    the poachers are turned into banana trees, and the family is restored to
-    full health.
+    the poachers are turned into banana trees (badgers hate this one trick),
+    and the family is restored to full health and an unlimited banana buffet.
 """
 
 # Level definitions in trail order. Each entry:
 #   name        : display name
 #   theme       : palette key
 #   boss        : (name, hp, attack, psi_power)
-#   intro       : story text shown when the level loads
+#   areas       : the themed sub-regions the generator can place on this
+#                 level (mirrors config.REGIONS[theme]); the level intro
+#                 text clues the player about them, since the cages can hide
+#                 in any of these areas
+#   intro       : story text shown when the level loads. It includes a CLUE
+#                 about where the level map leads (its themed areas), where
+#                 the two family cages may hide (hidden among those areas —
+#                 the generator scatters them there) and where the boss and
+#                 his exit portal await (the far end of the trail).
 #   rescue_text : shown when the last cage of the level is freed
 LEVELS = [
     {
@@ -51,15 +69,24 @@ LEVELS = [
         "name": "THE ANCIENT JUNGLE",
         "theme": "jungle",
         "boss": ("Poacher Boss Thornjaw", 6, 3, 0),
+        "areas": ("meadow", "swamp", "river crossing", "mushroom grove",
+                  "vine thicket"),
         "intro": (
             "The family's home was cut from the ancient trees and they were "
             "netted as they slept. Mother, Father, Sister, Brother and Baby "
-            "were dragged away down the Great Poacher Trail. Follow the trail "
-            "out of the jungle — the poachers left silver banana peel behind.\n\n"
-            "The Ancient Jungle is a labyrinth of winding vine paths between "
-            "giant trees, lily ponds and mushroom rings. Corridors twist and "
-            "branch; look for the glowing exit portal hidden somewhere in the "
-            "undergrowth. Free two family members from their cages to open it."
+            "were dragged away down the Great Poacher Trail — leaving only a "
+            "single silver banana peel and Mother's nightlight (still on, "
+            "because Mother planned this all along).\n\n"
+            "CLUE OF THE PEEL: this jungle is a labyrinth of winding vine "
+            "paths, and the trail wanders through a flowery MEADOW, a squelchy "
+            "SWAMP, a noisy RIVER CROSSING, a Mushroom GROVE and a ticklish "
+            "VINE THICKET. The poachers stuffed your family's two cages "
+            "somewhere in those areas — keep an eye out for golden bars and "
+            "familiar giggling.\n\n"
+            "And at the FAR END of the trail, sniffling into his handkerchief "
+            "because his boots got muddy, waits Poacher Boss Thornjaw. When "
+            "he falls, the exit portal will open exactly where he stands. Free "
+            "two family members and he's yours."
         ),
         "rescue_text": (
             "You found the first trail of the poachers! The Jungle Boss fled "
@@ -71,14 +98,21 @@ LEVELS = [
         "name": "KAPPA-VILLAGE",
         "theme": "village",
         "boss": ("Poacher Captain Bellowpatch", 8, 4, 0),
+        "areas": ("crop fields", "orchard", "pumpkin patch", "well plaza",
+                  "market lane"),
         "intro": (
             "Kappa-Village once sheltered lost travelers. Now the Poacher "
-            "Captain Bellowpatch rules the pen where your family is held. "
-            "The villagers are locked in their homes — free them and find "
-            "the way deeper down the Trail.\n\n"
-            "Straight dirt roads run between houses, fences, crop fields and "
-            "wells. The exit portal glows somewhere along the village roads — "
-            "rescue two family members to open it."
+            "Captain Bellowpatch rules the pen where your family is held — "
+            "he lost the Bosses' rock-paper-scissors tournament fairly and "
+            "clearly, and he would like everyone to know it was rigged.\n\n"
+            "CLUE OF THE PEEL: straight dirt roads run between tall crop "
+            "FIELDS, a sneaky ORCHARD, a suspicious PUMPKIN PATCH, a well "
+            "PLAZA and a bustling MARKET LANE. Your family's two cages hide "
+            "somewhere in those areas — probably behind a pumpkin. Definitely "
+            "behind a pumpkin.\n\n"
+            "At the far end of the roads waits the sulking Captain. When he "
+            "falls, the exit portal opens beneath him. Rescue two family "
+            "members to open it — then tell him rock beats paper."
         ),
         "rescue_text": (
             "The village pen is empty! Bellowpatch fled north to his Castle "
@@ -91,15 +125,23 @@ LEVELS = [
         "name": "THE COLD STONE CASTLE",
         "theme": "castle",
         "boss": ("Baron Lard the Fat", 10, 5, 2),
+        "areas": ("throne hall", "armory", "dungeon vault", "frozen cellar",
+                  "great kitchen"),
         "intro": (
             "Baron Lard the Fat keeps your family locked in the castle dungeon "
             "while he hunts for the Moon Banana himself. He is the weakest of "
-            "the three great Bosses, but his armor is thick and he has learned "
-            "a PSI trick or two.\n\n"
-            "The Cold Stone Castle is a maze of straight stone halls lined with "
-            "pillars, rugs, braziers and armor stands. The exit portal shimmers "
-            "somewhere in the castle — free two family members to open it. "
-            "Search the hall, free the family, and climb to the keep."
+            "the great Bosses, but his armor is thick, he knows a PSI trick "
+            "or two, and his armor was definitely bought one size too small. "
+            "Do not mention it.\n\n"
+            "CLUE OF THE PEEL: the castle is a maze of stone halls — a grand "
+            "THRONE HALL, a clanky ARMORY, a gloomy DUNGEON VAULT, a FREEZER "
+            "of a FROZEN CELLAR and a suspiciously fragrant GREAT KITCHEN "
+            "(he force-feeds the family nothing but bananas; a tragedy for "
+            "you, a buffet for them). Your family's two cages hide in one of "
+            "those areas — listen for humming.\n\n"
+            "Baron Lard guards the keep at the far end — when he falls, the "
+            "exit portal shimmers where he stands. Free two family members to "
+            "open it."
         ),
         "rescue_text": (
             "The dungeon cage is empty! Baron Lard shrieks and flees into the "
@@ -111,14 +153,22 @@ LEVELS = [
         "name": "MADAME CINDER'S FORTRESS",
         "theme": "volcano",
         "boss": ("Madame Cinder, Poacher Queen of Fire", 12, 6, 4),
+        "areas": ("lava field", "ash slope", "steam vents", "bone yard",
+                  "obsidian shelf"),
         "intro": (
             "Madame Cinder, the fire-blessed Poacher Queen, carries your family "
             "deeper — into her magma fortress. She believes the Moon Banana can "
-            "feed her furnace for a hundred years.\n\n"
-            "Winding obsidian paths snake past lava flows, steam vents, rock "
-            "clusters and bone piles. The exit portal burns somewhere in the "
-            "fortress — rescue two family members to open it. Cross the lava, "
-            "free the family, and break her furnace heart."
+            "feed her furnace for a hundred years. It mostly just made the "
+            "furnace smell like bananas, which she finds INSULTING.\n\n"
+            "CLUE OF THE PEEL: winding paths snake past a bubbling LAVA FIELD, "
+            "a powdery ASH SLOPE, hissing STEAM VENTS, a spooky BONE YARD "
+            "(decorative; the sign says 'please do not lick') and a slick "
+            "OBSIDIAN SHELF. Your family's two cages hide somewhere in those "
+            "areas — the cages are fine, but please stop setting them on "
+            "fire, dear.\n\n"
+            "Madame Cinder waits at the fortress's far end — when she falls, "
+            "the exit portal burns where she stands. Rescue two family members "
+            "to open it and break her furnace heart (gently; it is antique)."
         ),
         "rescue_text": (
             "Cinder's furnace is cold and her family is free! She howls and "
@@ -131,14 +181,21 @@ LEVELS = [
         "name": "THE SMOG CITY",
         "theme": "city",
         "boss": ("The Poacher King", 16, 8, 6),
+        "areas": ("town square", "construction site", "riverfront park",
+                  "market alley", "avenue"),
         "intro": (
-            "The Poacher King himself holds your family at the top of his tower "
-            "in the city of eternal smog. His Press of Infinite Greed waits to "
-            "squeeze the Moon Banana.\n\n"
-            "Straight grid streets run between skyscrapers, lamps, vans and "
-            "manholes. The exit portal hums somewhere in the Smog City — free "
-            "two family members to open it. Climb the tower, free the family one "
-            "last time, and end the Poacher trade forever."
+            "The Poacher King himself holds your family at the top of his "
+            "tower in the city of eternal smog. His Press of Infinite Greed "
+            "waits to squeeze the Moon Banana — a machine he built without "
+            "instructions, because 'the instructions came second'.\n\n"
+            "CLUE OF THE PEEL: grid streets run between skyscrapers, through "
+            "a dusty TOWN SQUARE, a noisy CONSTRUCTION SITE, a leafy RIVERFRONT "
+            "PARK, a sketchy MARKET ALLEY and a long grey AVENUE. Your family's "
+            "two cages hide somewhere among them — the King insists the cages "
+            "are 'part of the tour'.\n\n"
+            "The King himself guards the far end of the streets — when he "
+            "falls, the exit portal hums where he stands. Free two family "
+            "members to open it and end the Poacher trade forever."
         ),
         "rescue_text": (
             "The family is free! The Poacher King stands before you at the top "
@@ -169,11 +226,13 @@ PSI_MOVES = [
      "desc": "Ultimate PSI damage (12).", "unlock_level": 5},
 ]
 
-# Flavor text for the title screen
-TITLE_TAGLINE = "A journey down the Great Poacher Trail"
+# Flavor text for the title screen (family-first, extra silly)
+TITLE_TAGLINE = "The Monkey Family vs. the Poachers"
 TITLE_STORY = (
     "The poachers came in the night and took your family —\n"
     "mother, father, sister, brother and baby — down the\n"
-    "Great Poacher Trail. Only a silver banana peel remains.\n"
-    "Follow it through five lands and bring them home."
+    "Great Poacher Trail. All that remains: a silver banana\n"
+    "peel, Mother's nightlight (still on — she planned this)\n"
+    "and a note: 'Follow the peel. Also, bring snacks.'\n"
+    "Five lands, two cages per level, one very curly tail."
 )

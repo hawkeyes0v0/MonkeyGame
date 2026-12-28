@@ -1,14 +1,114 @@
-# 🐒 Monkey Quest: The Great Poacher Trail
+# 🐒 Monkey Family Rescue: The Great Poacher Trail
 
 A Python/pygame action-adventure game in the style of GBA-era **The Legend of
-Zelda**, with an EarthBound/Mother story. Play as a young monkey — on all
-fours, with a famously curly tail — whose family (mother, father, sister,
-brother and baby, all sharing his design) is taken by poachers down the
-**Great Poacher Trail**. Chase them through five diverse lands, rescue your
-family, throw coconuts at poachers, and defeat the Poacher King.
+Zelda**, with an EarthBound/Mother story (and a comedian's script). Play as a
+young monkey — on all fours, with a famously curly tail he insists is "a
+feature" — whose family (mother, father, sister, brother and baby, all sharing
+his design) is taken by poachers down the **Great Poacher Trail**. Chase them
+through five diverse lands, rescue your family, throw coconuts at poachers,
+and defeat the Poacher King — who built his Press of Infinite Greed without
+instructions, because "the instructions came second".
 
 All art is **procedurally generated pixel art** — there are zero external asset
 files; every sprite is defined as a character grid in code.
+Terrain now has distinct regional materials and details: jungle earth with
+tree-trunk and bush walls, village dirt with timber-framed adobe walls, castle
+flagstones with cut-stone masonry, volcanic basalt with glowing lava seams,
+and city asphalt with lit concrete facades. Only the base block of tall
+structures (trees, buildings, cliffs) is solid — you can walk behind the tall
+part of the art. Chapter backdrops and drifting ambient particles use the same
+location palettes so each land reads as its own place.
+
+# How to Start and Play the Game
+
+## 1. Dependencies
+
+| Dependency | Needed for | Notes |
+|------------|------------|-------|
+| **Git** *(optional)* | downloading the repo | Only if you clone instead of downloading the ZIP. |
+| **Python 3.9 or newer** | running the game | The only real requirement. Works on Windows, macOS and Linux. No other packages, binaries or assets are needed. |
+| **pygame** (`pygame-ce`) | the game engine | Installed **automatically** by the launch scripts, or manually with `pip install pygame-ce`. We use [pygame-ce](https://pyga.me) (pygame Community Edition) because it ships prebuilt wheels for every supported Python version on all three OSes — plain `pygame` sometimes has to compile from source on brand-new Pythons and fails without system build tools. Both editions work; the game imports simply as `pygame`. |
+
+**Installing Python** (skip if you already have 3.9+):
+
+- **Windows:** download the installer from [python.org/downloads](https://www.python.org/downloads/) and
+  **tick "Add python.exe to PATH"** during setup (or install from the Microsoft Store).
+- **macOS:** `brew install python3` with [Homebrew](https://brew.sh), or the installer from python.org.
+- **Linux:** your package manager, e.g. `sudo apt install python3 python3-venv` (Debian/Ubuntu) or
+  `sudo dnf install python3` (Fedora). You also need `python3-venv` on Debian/Ubuntu for the automatic
+  venv setup; if it is missing, the launcher falls back to installing pygame into your current Python.
+
+You can check your version anywhere with:
+
+```bash
+python --version    # Windows
+python3 --version   # macOS / Linux
+```
+
+## 2. Get the game
+
+```bash
+git clone https://github.com/hawkeyes0v0/MonkeyGame.git
+cd MonkeyGame
+```
+
+(or download the ZIP from GitHub and extract it)
+
+## 3. Launch — pick your platform
+
+| Platform | Command | What to run |
+|----------|---------|-------------|
+| **Windows** | double-click **`play.bat`** in Explorer | or from a terminal: `python play.py` |
+| **macOS / Linux** | `./play.sh` | or from a terminal: `python3 play.py` |
+
+That's it. You can run the scripts **from any directory** and the game works
+no matter where the repo folder lives — they locate the repo themselves, e.g.
+`python3 /any/where/MonkeyGame/play.sh` or `C:\wherever\MonkeyGame\play.bat`.
+
+**What the first run does automatically** (later runs start instantly):
+
+1. Checks that your Python is 3.9+.
+2. Creates a private virtual environment `.venv/` inside the repo
+   (gitignored — it never pollutes your system Python).
+3. Installs `pygame-ce` into it — prebuilt wheels, no compiler needed.
+4. Starts the game in a resizable, scaled window.
+
+**Troubleshooting the launcher:**
+
+- *"Python was not found"* — install Python (see step 1); on Windows make sure
+  "Add python.exe to PATH" was ticked.
+- *venv creation fails on Linux* — install the venv package
+  (`sudo apt install python3-venv`) or let the script fall back to
+  `pip install pygame-ce` for your current Python (it prints what it is doing).
+- *No internet on the first run* — the dependency install needs one-time
+  internet access; afterwards the game runs fully offline.
+
+### Alternative: manual install (any platform)
+
+```bash
+pip install pygame-ce
+python main.py        # use python3 on macOS/Linux
+```
+
+## 4. Play
+
+1. Press **Enter/Space** on the title screen, then step through the story
+   screens with **Enter/Space**.
+2. Explore with **Arrow keys / WASD** — a scrolling camera keeps the monkey
+   centered on the map.
+3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
+   level's boss** — only then does the exit portal appear, right where the boss
+   fell. Step into the portal to travel to the next land.
+4. **Fight** with coconuts: **Z / X / Space** (short cooldown). Touching a
+   poacher hurts you, so keep your distance or lure them into hazards.
+5. **Watch your hearts** (top HUD, 1 heart = 4 HP; you have 5). Pick up
+   **bananas** (every 5th one heals 4 HP) and **hearts** (+8 HP). Press **R**
+   after a game over to return to the title and try again.
+6. Rescued family members follow you single-file behind the monkey,
+   EarthBound-style. Clear all **five lands** to see the ending.
+
+See [Controls](#controls) and [How to play](#how-to-play) below for the full
+mechanics.
 
 ## The Story (why the family was taken)
 
@@ -34,54 +134,75 @@ Free every cage, defeat the King, and the Moon Banana's wish turns the poachers
 into banana trees — a closing cutscene shows the family reunited at home before
 **THE END**.
 
-## Requirements
-
-- Python 3.8+
-- pygame (`pip install pygame`)
-
-## Run
-
-```bash
-python main.py
-```
-
 ## Controls
 
 | Key | Action |
 |-----|--------|
-| Z / X / Space | Throw a coconut (ranged attack; defeats a poacher in one hit) |
+| Z / X / Space | Throw a coconut (fast ranged attack with 15-tile range; 1 damage — melee poachers take 2 hits, rifle poachers 3, bosses 4) |
 | Enter / Space (title, story) | Start game / continue past a story screen |
 | Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
-| R | Retry after game over |
+| R | After game over: return to the title screen and play again |
 | Escape | Quit |
 
 ## How to play
 
-- Each level is a **large 120x60-tile procedurally generated world**: one
-  single weaving corridor crossing the map left to right, with alternating
-  wide/thin sections, dead-end maze pockets and theme-appropriate decor (vine
-  paths and lily ponds in the jungle, dirt roads between houses in the village,
-  pillar halls in the castle, obsidian paths past lava in the volcano, grid
-  streets in the city). A **scrolling camera** keeps the monkey centered.
-- The first and last 14 columns of every level are large, **enemy-free safe
-  areas**: you spawn in the start zone and the exit portal sits in the end zone.
-- Every level has **wandering animals**: birds, butterflies and frogs in the
-  jungle; chickens, dogs and cats in the village; rats, bats and ghosts in the
-  castle; lizards, salamanders and bats in the volcano; pigeons, rats and cats
-  in the city.
-- **Damaging hazards** (lava, fire, spikes, thorns, ice) dot the middle band of
+- Each level is a **large procedurally generated world** with a random shape,
+  size, height and travel direction (**east, west, north or south**, random
+  per seed — the map flips to portrait when the trail runs north-south): one
+  single winding trail crossing the map, built from straight legs joined by
+  frequent turns of up to 90 degrees, with alternating wide/thin sections,
+  dead-end maze pockets and
+  theme-appropriate decor (vine paths and lily ponds in the jungle, dirt roads
+  between houses in the village, pillar halls in the castle, obsidian paths
+  past lava in the volcano, grid streets in the city). A **scrolling camera**
+  keeps the monkey centered.
+- Each level's travel **length grows 1.25x per level** (120 → 150 → 187 →
+  234 → 293 tiles), so the later stages span far more screens.
+- The start and end safe areas of every level are large, **enemy-free zones**:
+  you spawn in the start zone and the level's boss guards the end zone.
+- Each level has **exactly 2 family cages**, hidden along the trail.
+- Every level has a few **wandering animals** that amble slowly around: birds,
+  butterflies and frogs in the jungle; chickens, dogs and cats in the village;
+  rats, bats and ghosts in the castle; lizards, salamanders and bats in the
+  volcano; pigeons, rats and cats in the city.
+- **Damaging hazards** (lava, fire, spikes) dot the middle band of
   each level — they hurt while you stand on them but never seal a corridor.
+- **Soft ground slows you down**: water, swamp, sand and mud tiles are all
+  walkable, but your movement speed drops to 50% while you are standing on
+  them. Swamp and mud pools sit inside the swamp regions, sand drifts along
+  beach shores, and shallow water you can wade or swim across.
+- Each map is split into **themed sub-regions** that match its setting and each
+  has its own ground color and props: the jungle contains a meadow, a swamp, a
+  river crossing, a mushroom grove and a vine thicket; the village has crop
+  fields, an orchard, a pumpkin patch, a well plaza and a market lane; the
+  castle holds a throne hall, armory, dungeon vault, frozen cellar and great
+  kitchen; the volcano offers a lava field, ash slope, steam vents, bone yard
+  and obsidian shelf; the city has a town square, construction site, riverfront
+  park, market alley and avenue. Each level's **story screen gives you a clue**:
+  it names the regions the map contains (where the two family cages may hide)
+  and where the boss — and his exit portal — await (the far end of the trail).
+  A cage is never placed on or beside a hazard, so every rescue approach is
+  safe.
 - Walk with **Arrow keys / WASD**. Touch a **golden cage** to rescue that family
   member — rescued family follow you in a line, EarthBound-style.
-- **Win condition per level: rescue 2 family members.** That opens the exit
-  portal to the next land. Cages are walk-over; **poachers are solid** and hurt
+- **Win condition per level: defeat the level's boss and rescue 2 family
+  members.** The **exit portal opens on the tile where the boss dies** — and
+  it only appears once both conditions are met, opening the way to the next
+  land. Cages are walk-over; **poachers are solid** and hurt
   you on contact (Zelda-style touch damage with knockback and brief
   invulnerability).
 - Poachers come in three varieties: **machete** enemies (the majority, melee
   contact damage), **rifle** enemies (~1 in 4, fire traveling bullets at you)
-  and one **boss per level** at the level's far (east) edge, wielding BOTH a
-  rifle and a great sword. Boss HP and attack scale with the level.
-- Defeat poachers by **throwing coconuts** (Z/X/Space, 350 ms cooldown) or by
+  and one **boss per level** guarding the level's end — when he falls, the
+  exit portal opens beneath him. He wields BOTH a rifle and a great sword;
+  his attack scales with the level.
+- Every enemy has a **health bar** that appears above its head after the
+  first hit. Durability scales with threat level: **machete** poachers fall
+  in **2 hits**, **rifle** poachers in **3**, and the **boss** soaks **4**
+  (each thrown coconut deals 1 damage).
+- Defeat poachers by **throwing coconuts** (Z/X/Space, 350 ms cooldown; the
+  coconut flies 3x faster than a walking pace and falls out of the air after
+  15 tiles) or by
   luring them into hazards. Each kill grants +1 PSI.
 - **Bananas** heal every 5 collected; **hearts** restore 8 HP.
 - Clear all five levels to trigger the victory cutscene: family reunion, the

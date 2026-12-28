@@ -44,27 +44,52 @@ LAVA        = (232, 92, 40)
 LAVA_DARK   = (150, 44, 26)
 CYAN        = (90, 200, 230)
 
+# --- Shared sprite/material palette ----------------------------------------
+# Used by sprites.py for the procedurally drawn props, characters and
+# walk-behind structures (tree trunks, fences, masonry, stone props...).
+OUTLINE      = (16, 18, 24)     # near-black pixel-art outline
+BROWN        = (122, 82, 48)    # wood / trunks / crates
+BROWN_DARK   = (82, 54, 32)     # shaded wood
+BROWN_LIGHT  = (164, 120, 74)   # lit wood
+STONE        = (116, 116, 128)  # castle masonry / rock faces
+STONE_LIGHT  = (168, 168, 180)  # lit masonry
+LEAF_LIGHT   = (128, 172, 86)   # sunlit foliage
+LEAF_DARK    = (56, 96, 58)     # shaded foliage
+
 # --- Per-theme palettes ---
+# floor / wall are the base tile colors; detailA/detailB are the mid-tone
+# speckle colors and detailHi/detailLo the bright/dark accents that give each
+# material its pixel-art texture (read by sprites.tile_surface).
 THEMES = {
     "jungle": dict(
         floor=GREEN_DARK, floor2=(58, 100, 60), wall=(18, 40, 30),
         wall2=GREEN, accent=GOLD, water=(58, 98, 140), sky=(24, 40, 34),
+        detailA=(66, 108, 64), detailB=(40, 74, 46),
+        detailHi=(112, 158, 84), detailLo=(30, 56, 36),
     ),
     "village": dict(
         floor=(168, 140, 90), floor2=(196, 168, 116), wall=(120, 84, 56),
         wall2=(150, 110, 70), accent=RED, water=(58, 98, 140), sky=(52, 66, 88),
+        detailA=(186, 158, 106), detailB=(146, 118, 74),
+        detailHi=(214, 190, 140), detailLo=(124, 98, 62),
     ),
     "castle": dict(
         floor=GREY, floor2=GREY_LIGHT, wall=(58, 58, 74), wall2=(84, 84, 104),
         accent=PURPLE, water=(58, 98, 140), sky=(20, 20, 34),
+        detailA=(104, 104, 116), detailB=(80, 80, 92),
+        detailHi=(158, 158, 170), detailLo=(62, 62, 74),
     ),
     "volcano": dict(
         floor=(60, 34, 34), floor2=(84, 44, 38), wall=LAVA_DARK, wall2=(110, 50, 40),
         accent=LAVA, water=LAVA, sky=(40, 16, 16),
+        detailA=(78, 44, 40), detailB=(48, 28, 28),
+        detailHi=(206, 96, 44), detailLo=(34, 20, 22),
     ),
     "city": dict(
         floor=(52, 56, 70), floor2=(70, 76, 94), wall=(36, 40, 54),
         wall2=(58, 64, 84), accent=CYAN, water=(40, 60, 110), sky=(16, 18, 34),
+        detailA=(66, 70, 86), detailB=(44, 48, 62),
+        detailHi=(104, 112, 132), detailLo=(32, 36, 48),
     ),
 }
 
@@ -76,7 +101,10 @@ WATER = 3
 CAGE = 4          # family cage: walk-over (touching it frees the family member)
 EXIT = 5          # exit door: opens once the win condition is met
 # Cages are intentionally NOT solid: the player walks over them to free family.
-SOLID_TILES = {WALL, WATER}
+# Water is not solid either — the hero wades/swims across it, at half speed
+# (see WATER_SLOW_FACTOR / SLOW_TILES below), so rivers are soft barriers
+# rather than impassable walls.
+SOLID_TILES = {WALL}
 
 # --- Hazard tiles (walk-over but DAMAGE the player) ---
 LAVA = 6          # volcano: searing lava pools
@@ -88,38 +116,88 @@ HAZARD_TILES = {LAVA, FIRE, SPIKES, THORNS, ICE}
 # damage per second while standing on each hazard
 HAZARD_DAMAGE = {LAVA: 6, FIRE: 4, SPIKES: 5, THORNS: 2, ICE: 1}
 
+# --- Soft ground tiles (walkable, but the hero moves at half speed) ---
+# Stamped by the level builder onto the floor of themed sub-regions whose
+# ground material is soft (swamp, desert sand, mud) plus a few scattered
+# drifts. They never damage the hero — they just make him wade.
+SWAMP = 11         # murky bog
+SAND = 12          # loose sand / ash
+MUD = 13           # trodden mud
+# Water counts too: wading a river costs the same 50% speed penalty.
+SLOW_TILES = {WATER, SWAMP, SAND, MUD}
+WATER_SLOW_FACTOR = 0.5   # speed multiplier while on any soft/slow tile
+
 # --- Walk-behind structures ---
 # Trees / buildings / cliffs are placed on wall tiles and drawn 2-5 tiles tall.
 # The player can walk BEHIND them: the structure's art extends north over the
 # corridor and hides the hero while he passes; the base tile stays solid.
-# Encoding: decor id = TALL_BASE + height * 10 + type  (type 0..9 selects the
-# sprite: 0 tree/foliage, 1 building/masonry, 2 cliff/rock).
+# Encoding: decor id = TALL_BASE + height * TALL_KIND_STEP + kind * TALL_WIDTH_STEP + width
+# (kind 0..9 selects the sprite: 0 tree/foliage, 1 building/masonry,
+# 2 cliff/rock; width is TALL_MIN_W..TALL_MAX_W tiles). The steps leave gaps
+# between fields so no two (height, kind, width) combinations collide and
+# every field decodes independently.
 TALL_BASE = 200
+TALL_KIND_STEP = 200     # one step per structure kind
+TALL_WIDTH_STEP = 10     # one step per structure width
 TALL_MIN_H = 2
 TALL_MAX_H = 5
+TALL_MIN_W = 1
+TALL_MAX_W = 3
+# Tiles under a structure's art (everything above its solid base tile): the
+# hero walks BEHIND the trunk/building/cliff while standing on them, so they
+# are walkable and deliberately NOT part of SOLID_TILES.
+TALL_BEHIND = 14
+
+# First decor id reserved for themed sub-region ground markers. Everything
+# below it that is >= TALL_BASE is a walk-behind structure; everything at or
+# above it decodes as a region material (see REGIONS). The value leaves the
+# whole tall band free: tall ids top out at
+# TALL_BASE + TALL_MAX_H * TALL_KIND_STEP + 9 * TALL_WIDTH_STEP + TALL_MAX_W.
+REGION_DECOR_BASE = 2000
 
 
 def tall_height(decor_id):
     """Height in tiles of a walk-behind structure decor id (0 if not tall)."""
-    if decor_id >= TALL_BASE:
-        return (decor_id - TALL_BASE) // 10
+    if decor_id >= TALL_BASE and decor_id < REGION_DECOR_BASE:
+        return (decor_id - TALL_BASE) // TALL_KIND_STEP
+    return 0
+
+
+def tall_width(decor_id):
+    """Width in tiles of a walk-behind structure decor id (0 if not tall)."""
+    if decor_id >= TALL_BASE and decor_id < REGION_DECOR_BASE:
+        return ((decor_id - TALL_BASE) % TALL_KIND_STEP) // TALL_WIDTH_STEP
     return 0
 
 
 def tall_type(decor_id):
-    """Structure type (0 tree, 1 building, 2 cliff) or -1 if not tall."""
-    if decor_id >= TALL_BASE:
-        return (decor_id - TALL_BASE) % 10
+    """Structure kind (0 tree, 1 building, 2 cliff) or -1 if not tall."""
+    if decor_id >= TALL_BASE and decor_id < REGION_DECOR_BASE:
+        return ((decor_id - TALL_BASE) % TALL_KIND_STEP) % TALL_WIDTH_STEP
     return -1
 
 
-def tall_id(height, kind=0):
-    """Encode a walk-behind structure decor id from height (2-5) and kind."""
-    return TALL_BASE + height * 10 + kind
+def tall_id(height, kind=0, width=1):
+    """Encode a walk-behind structure decor id from height, kind and width."""
+    return (TALL_BASE + height * TALL_KIND_STEP
+            + kind * TALL_WIDTH_STEP + width)
+
+# --- Enemy durability (coconut hits to defeat) ---
+MELEE_MAX_HP = 2    # machete poacher
+RANGED_MAX_HP = 3   # rifle poacher
+BOSS_MAX_HP = 4     # the level's poacher boss
+
+# --- Follow-the-leader spacing ---
+# Conga-line spacing, in pixels, between the hero and each rescued family
+# member trailing behind him (member i stands (i + 1) * FOLLOW_GAP back).
+FOLLOW_GAP = 28
 
 # --- Win condition ---
+# Every level holds exactly CAGES_PER_LEVEL family cages; walking over one
+# frees that family member, and rescuing FAMILY_PER_LEVEL of them (plus
+# defeating the level's boss) opens the exit portal.
+CAGES_PER_LEVEL = 2    # exactly this many cages on every level
 FAMILY_PER_LEVEL = 2   # rescue this many family members to open the exit
-CAGES_PER_LEVEL = 4    # exactly this many cages on every level
 
 # --- Decoration tile ids (non-solid, drawn on top of the floor) ---
 # Each theme maps a letter to one of these ids in world.py.
@@ -136,6 +214,134 @@ DECOR_MAPS = {
     "volcano": DECOR_VOLCANO,
     "city": DECOR_CITY,
 }
+
+
+# ---------------------------------------------------------------------------
+# Themed sub-regions
+# ---------------------------------------------------------------------------
+# Every level is split into several named areas of its own setting (the jungle
+# has a meadow, a swamp, a river crossing, ...). Each region has:
+#   name : how the story/portal text calls this area
+#   mat  : ground material key — its color (from the MAT colors below) tints
+#          the region's floor tiles, and a soft material (swamp/sand/mud)
+#          slows the hero while he crosses it
+#   props: decoration ids (from DECOR_MAPS) scattered over the region floor
+# The list order is stable: the map generator paints region i with defs[i], so
+# every level visibly contains several distinct areas.
+
+_MATS = {
+    # jungle
+    "grass":   (74, 118, 62),
+    "swamp":   SWAMP,
+    "sand":    SAND,
+    "mud":     MUD,
+    "riverbed": (72, 108, 140),
+    "loam":    (96, 78, 52),
+    "vine":    (58, 96, 60),
+    # village
+    "wheat":   (198, 168, 96),
+    "orchard": (96, 128, 70),
+    "pumpkin": (196, 118, 48),
+    "cobble":  (140, 136, 128),
+    "market":  (176, 140, 108),
+    # castle
+    "tile":    (128, 128, 142),
+    "armory":  (104, 108, 124),
+    "dungeon": (74, 74, 88),
+    "frost":   (150, 176, 196),
+    "kitchen": (150, 138, 116),
+    # volcano
+    "basalt":  (72, 42, 40),
+    "ash":     SAND,
+    "obsidian": (58, 44, 62),
+    "bone":    (188, 178, 152),
+    "ember":   (120, 52, 36),
+    # city
+    "asphalt": (60, 64, 78),
+    "concrete": (122, 124, 132),
+    "park":    (76, 112, 70),
+    "alley":   (88, 84, 96),
+    "avenue":  (96, 100, 116),
+}
+
+REGIONS = {
+    "jungle": [
+        {"name": "meadow", "mat": "grass",
+         "props": [11, 14, 16]},
+        {"name": "swamp", "mat": "swamp",
+         "props": [13, 15]},
+        {"name": "river crossing", "mat": "riverbed",
+         "props": [13]},
+        {"name": "mushroom grove", "mat": "loam",
+         "props": [12, 15]},
+        {"name": "vine thicket", "mat": "vine",
+         "props": [16, 11]},
+    ],
+    "village": [
+        {"name": "crop fields", "mat": "wheat",
+         "props": [23, 22]},
+        {"name": "orchard", "mat": "orchard",
+         "props": [24, 20]},
+        {"name": "pumpkin patch", "mat": "pumpkin",
+         "props": [23, 26]},
+        {"name": "well plaza", "mat": "cobble",
+         "props": [21, 20]},
+        {"name": "market lane", "mat": "market",
+         "props": [22, 26, 25]},
+    ],
+    "castle": [
+        {"name": "throne hall", "mat": "tile",
+         "props": [30, 34]},
+        {"name": "armory", "mat": "armory",
+         "props": [33, 31]},
+        {"name": "dungeon vault", "mat": "dungeon",
+         "props": [31, 35]},
+        {"name": "frozen cellar", "mat": "frost",
+         "props": [35, 31]},
+        {"name": "great kitchen", "mat": "kitchen",
+         "props": [31, 32]},
+    ],
+    "volcano": [
+        {"name": "lava field", "mat": "basalt",
+         "props": [40, 42]},
+        {"name": "ash slope", "mat": "ash",
+         "props": [43, 41]},
+        {"name": "steam vents", "mat": "obsidian",
+         "props": [43, 45]},
+        {"name": "bone yard", "mat": "bone",
+         "props": [44, 41]},
+        {"name": "obsidian shelf", "mat": "ember",
+         "props": [45, 42]},
+    ],
+    "city": [
+        {"name": "town square", "mat": "concrete",
+         "props": [51, 50]},
+        {"name": "construction site", "mat": "alley",
+         "props": [55, 53]},
+        {"name": "riverfront park", "mat": "park",
+         "props": [54, 52]},
+        {"name": "market alley", "mat": "asphalt",
+         "props": [53, 55]},
+        {"name": "avenue", "mat": "avenue",
+         "props": [50, 51]},
+    ],
+}
+
+
+def region_material(theme_name, decor_id):
+    """Ground fill color for a themed sub-region decor marker, or None.
+
+    The generator stamps `REGION_DECOR_BASE + i` on the floor tiles of a
+    region whose material is defs[i]["mat"]; tile_surface paints FLOOR tiles
+    drawn with that color so each area reads as its own place.
+    """
+    if decor_id < REGION_DECOR_BASE:
+        return None
+    defs = REGIONS.get(theme_name, [])
+    i = decor_id - REGION_DECOR_BASE
+    if not (0 <= i < len(defs)):
+        return None
+    return _MATS.get(defs[i]["mat"])
 
 
 def theme(name):

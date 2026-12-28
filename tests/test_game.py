@@ -11,10 +11,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pygame
 
 from monkey_game import story
-from monkey_game.config import SOLID_TILES, CAGE, EXIT, FLOOR, WALL, FAMILY_PER_LEVEL
+from monkey_game.config import (SOLID_TILES, CAGE, EXIT, FLOOR, WALL,
+                                FAMILY_PER_LEVEL, CAGES_PER_LEVEL,
+                                HAZARD_TILES)
 from monkey_game.game import Game
 from monkey_game import world
-from monkey_game.entities import SPRITE_SIZE, Poacher
+from monkey_game.entities import SPRITE_SIZE, Poacher, blocks_tile, Coconut
 
 
 class FakeKeys:
@@ -38,29 +40,123 @@ def main():
     # --- 1. all five levels build correctly (large multi-screen maps) ---
     level_ids = [lvl["id"] for lvl in story.LEVELS]
     assert level_ids == ["jungle", "village", "castle", "volcano", "city"], level_ids
-    for lvl in story.LEVELS:
-        grid, decor, spawn, cages, exits, enemies, pickups, animals, portal_desc = world.build_level(lvl["theme"], seed=4242)
-        assert len(grid) == world.LEVEL_H and all(len(r) == world.LEVEL_W for r in grid), \
+    prev_extent = 0
+    for idx, lvl in enumerate(story.LEVELS):
+        # game.load_level passes seed = map_seed + level_index to both
+        # build_level and level_dims, so mirror that here
+        lw, lh = world.level_dims(idx, 4242 + idx)
+        grid, decor, spawn, _end_zone, cages, exits, enemies, pickups, animals, portal_desc = \
+            world.build_level(lvl["theme"], seed=4242 + idx, level_index=idx)
+        assert len(grid) == lh and all(len(r) == lw for r in grid), \
             f"{lvl['id']} bad shape"
-        assert world.LEVEL_W >= 120 and world.LEVEL_H >= 60, f"{lvl['id']} map too small"
-        assert len(cages) >= 1, f"{lvl['id']} has no cages"
-        assert len(cages) == 4, f"{lvl['id']} should have exactly 4 cages, got {len(cages)}"
-        assert len(exits) >= 1, f"{lvl['id']} has no exit"
+        # every map is at least as large as the classic 120x60 jungle map
+        assert max(lw, lh) >= 120 and min(lw, lh) >= 60, f"{lvl['id']} map too small"
+        # the travel LENGTH grows 1.25x per level
+        length = int(world.BASE_LEVEL_W * (1.25 ** idx))
+        assert max(lw, lh) >= length, f"{lvl['id']} length {max(lw, lh)} < {length}"
+        extent = max(lw, lh)
+        if idx == 0:
+            prev_extent = extent
+        else:
+            assert extent >= prev_extent * 0.99, \
+                f"{lvl['id']} not larger than previous level"
+            prev_extent = extent
+        assert len(cages) == CAGES_PER_LEVEL, \
+            f"{lvl['id']} should have exactly {CAGES_PER_LEVEL} cages, got {len(cages)}"
+        # the exit portal is NOT placed by the generator: it opens where the
+        # boss dies, so the generated map contains no exit footprints
+        assert exits == [], f"{lvl['id']} should have no fixed exit portal"
         assert len(enemies) >= 1, f"{lvl['id']} has no enemies"
         assert len(animals) >= 5, f"{lvl['id']} has too few animals"
         # spawn must be walkable
         assert grid[spawn[0]][spawn[1]] not in SOLID_TILES, f"{lvl['id']} spawn is solid"
-        # spawn and exit portal must never sit on a hazard tile
+        # spawn must never sit on a hazard tile
         from monkey_game.config import HAZARD_TILES
         assert grid[spawn[0]][spawn[1]] not in HAZARD_TILES, \
             f"{lvl['id']} spawn is on a hazard"
-        for (ey, ex, ew, eh) in exits:
-            for yy in range(ey, ey + eh):
-                for xx in range(ex, ex + ew):
-                    assert grid[yy][xx] not in HAZARD_TILES, \
-                        f"{lvl['id']} exit portal overlaps a hazard"
-        print(f"level {lvl['id']}: {world.LEVEL_W}x{world.LEVEL_H}, {len(cages)} cages, "
+        # cages and enemies must be reachable from the spawn
+        _rg = world._Grid(lw, lh)
+        _rg.cells = [row[:] for row in grid]
+        _reach = world._reachable_from(_rg, spawn)
+        for (cy, cx) in cages:
+            assert (cy, cx) in _reach, f"{lvl['id']} cage unreachable at {(cy, cx)}"
+        # every cage must sit on a route at least 2 tiles wide: the
+        # wide-reachability graph (excluding one-tile gaps) from the spawn
+        # must include both cages
+        _wreach = world._wide_reachable_from(_rg, spawn, world.CAGE_CORRIDOR_W)
+        for (cy, cx) in cages:
+            assert (cy, cx) in _wreach, (
+                f"{lvl['id']} cage at {(cy, cx)} has no "
+                f"{world.CAGE_CORRIDOR_W}-tile-wide route from the spawn")
+        # no poacher may spawn near the hero's start: every enemy must be
+        # outside the spawn-protection radius (world.ENEMY_MIN_SPAWN_DIST)
+        import math as _math
+        min_ed = min(_math.hypot(ey2 - spawn[0], ex2 - spawn[1])
+                     for (ey2, ex2) in enemies)
+        assert min_ed >= world.ENEMY_MIN_SPAWN_DIST, (
+            f"{lvl['id']}: enemy spawns only {min_ed:.1f} tiles from "
+            "the player spawn (need >= "
+            f"{world.ENEMY_MIN_SPAWN_DIST})")
+        for (ey2, ex2) in enemies:
+            assert (ey2, ex2) in _reach, f"{lvl['id']} enemy unreachable at {(ey2, ex2)}"
+        direction, shape = world.level_plan(idx, 4242 + idx)
+        print(f"level {lvl['id']}: {lw}x{lh} ({direction}/{shape}), {len(cages)} cages, "
               f"{len(enemies)} enemies, {len(animals)} animals — OK")
+
+    # A hazard may not occupy a one-tile bridge, but may sit on a tile with a
+    # separate route around it.
+    bridge = world._Grid(5, 5)
+    bridge.carve_rect(1, 2, 3, 2)
+    assert world._would_block(bridge, 2, 2), "hazard check missed a corridor bridge"
+    loop = world._Grid(5, 5)
+    loop.carve_rect(1, 2, 3, 2)
+    loop.carve_rect(1, 1, 3, 1)
+    assert not world._would_block(loop, 2, 2), "hazard check rejected an alternate route"
+    print("hazard route protection: OK")
+
+    # --- 1b. every level contains themed sub-regions (meadow/swamp/river
+    #         in the jungle, crop fields/orchard/... in the village, ...) ---
+    from monkey_game.config import REGIONS, REGION_DECOR_BASE, region_material
+    for idx, lvl in enumerate(story.LEVELS):
+        theme = lvl["theme"]
+        grid, decor, spawn, _end_zone, cages, exits, enemies, pickups, animals, portal_desc = \
+            world.build_level(theme, seed=4242 + idx, level_index=idx)
+        # region material markers stamped by the generator
+        mat_ids = {d for row in decor for d in row
+                   if d >= REGION_DECOR_BASE}
+        # every marker resolves to a real material color for this theme
+        for d in mat_ids:
+            assert region_material(theme, d) is not None, \
+                f"{lvl['id']} decor {d} has no material color"
+        # at least two DIFFERENT regions with real floor area exist, so the
+        # level visibly contains distinct areas (e.g. jungle meadow + swamp)
+        big = [d for d in mat_ids
+               if sum(row.count(d) for row in decor) >= 40]
+        assert len(big) >= 2, f"{lvl['id']} has too few large regions: {mat_ids}"
+        # region markers never sit on walls or damaging hazards (water is
+        # walkable — you wade across it — so region ground may show there)
+        for y in range(len(grid)):
+            for x in range(len(grid[y])):
+                if decor[y][x] >= REGION_DECOR_BASE:
+                    assert grid[y][x] not in SOLID_TILES | HAZARD_TILES, \
+                        f"{lvl['id']} region marker on non-floor tile"
+        # the story/portal text names the level's areas
+        assert "trail" in portal_desc.lower(), \
+            f"{lvl['id']} portal_desc missing region flavor"
+        # the level's story intro carries a CLUE: it names the themed areas
+        # the map contains (where the cages hide) and points to the boss at
+        # the far end of the trail
+        intro = lvl["intro"]
+        assert "CLUE" in intro, f"{lvl['id']} intro missing the clue section"
+        assert "areas" in lvl, f"{lvl['id']} level def missing its areas list"
+        named = sum(1 for area in lvl["areas"] if area.upper() in intro.upper())
+        assert named >= 3, \
+            f"{lvl['id']} intro only names {named} of its areas: {lvl['areas']}"
+        assert "FAR END" in intro.upper(), \
+            f"{lvl['id']} intro missing the boss-location clue"
+        assert "two" in intro.lower() and "cages" in intro.lower(), \
+            f"{lvl['id']} intro missing the cage-location clue"
+        print(f"level {lvl['id']}: themed regions {sorted(mat_ids)} — OK")
 
     # --- 2. hero movement on a real level ---
     g.new_game()
@@ -81,13 +177,15 @@ def main():
     # when the corridor bends — that is normal corridor behaviour, not a
     # collision bug.
     blocked = False
-    for ty in range(2, world.LEVEL_H - 2):
-        for tx in range(2, world.LEVEL_W - 2):
+    for ty in range(2, g.level_h - 2):
+        for tx in range(2, g.level_w - 2):
             if (g.grid[ty][tx] in SOLID_TILES
                     and g.grid[ty][tx - 1] not in SOLID_TILES
                     and g.grid[ty][tx - 2] in SOLID_TILES):
-                g.player.rect.center = (ty * SPRITE_SIZE + SPRITE_SIZE // 2,
-                                        (tx - 1) * SPRITE_SIZE + SPRITE_SIZE // 2)
+                # pygame rect centers are (x, y): stand in the open tile left
+                # of the wall block, aligned with the wall's row
+                g.player.rect.center = ((tx - 1) * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                        ty * SPRITE_SIZE + SPRITE_SIZE // 2)
                 for _ in range(120):
                     g.player.update(1 / 60, FakeKeys(pygame.K_RIGHT), g.grid, g.solid_objects)
                 assert g.player.rect.right <= tx * SPRITE_SIZE + 1, \
@@ -105,13 +203,13 @@ def main():
     g.player.rect.center = (5 * SPRITE_SIZE + 16, 5 * SPRITE_SIZE + 16)
     cam_x, cam_y = g.camera_offset()
     assert cam_x == 0 and cam_y == 0, "camera should clamp at map edge"
-    g.player.rect.center = (world.LEVEL_W // 2 * SPRITE_SIZE, world.LEVEL_H // 2 * SPRITE_SIZE)
+    g.player.rect.center = (g.level_w // 2 * SPRITE_SIZE, g.level_h // 2 * SPRITE_SIZE)
     cam_x, cam_y = g.camera_offset()
     # player centered => camera offset = player center - half screen
     assert cam_x == g.player.rect.centerx - SCREEN_W // 2
     assert cam_y == g.player.rect.centery - SCREEN_H // 2
     # moving right scrolls the camera (only if there is room to the right)
-    g.player.rect.center = (world.LEVEL_H // 2 * SPRITE_SIZE, 4 * SPRITE_SIZE)
+    g.player.rect.center = (g.level_h // 2 * SPRITE_SIZE, 4 * SPRITE_SIZE)
     before = g.camera_offset()[0]
     for _ in range(60):
         g.player.update(1 / 60, FakeKeys(pygame.K_RIGHT), g.grid, g.solid_objects)
@@ -135,8 +233,8 @@ def main():
     foe = g.poachers[1]
     spot = None      # (row, col) of a walkable tile
     neighbor = None  # an adjacent walkable tile (or None)
-    for ty in range(1, world.LEVEL_H - 1):
-        for tx in range(1, world.LEVEL_W - 1):
+    for ty in range(1, g.level_h - 1):
+        for tx in range(1, g.level_w - 1):
             if g.grid[ty][tx] not in SOLID_TILES:
                 spot = (ty, tx)
                 if g.grid[ty][tx + 1] not in SOLID_TILES:
@@ -210,9 +308,14 @@ def main():
     assert n_machete > n_rifle, "most enemies should carry machetes"
     boss = g4b.boss
     assert boss is not None and boss.weapon == Poacher.WEAPON_BOSS
-    # the boss guards the FAR EAST side of the level (end of the stage)
-    assert boss.rect.centerx > world.LEVEL_W * SPRITE_SIZE * 0.6, \
-        f"boss should spawn near the level end, x={boss.rect.centerx}"
+    # the boss guards the END of the stage: far from the player spawn
+    spawn_rect = g4b.player.rect
+    bdx = abs(boss.rect.centerx - spawn_rect.centerx)
+    bdy = abs(boss.rect.centery - spawn_rect.centery)
+    assert bdx + bdy > 40 * SPRITE_SIZE, \
+        f"boss should spawn at the level's end, d={bdx + bdy}px"
+    # and the exit portal has not been placed yet (it opens where he dies)
+    assert g4b.exits == [], "portal must not exist before the boss dies"
     print(f"enemy weapons: OK ({n_machete} machete, {n_rifle} rifle, 1 boss)")
 
     # a rifle enemy FIRES at the player when chasing and in range
@@ -247,7 +350,8 @@ def main():
     assert not g4b.bullets, "machete enemy fired a bullet!"
     print("machete melee-only: OK")
 
-    # --- 5. cage rescue adds a family follower; win condition = 2 members ---
+    # --- 5. cage rescue adds a family follower; win condition = boss dead
+    #         + 2 members rescued ---
     assert FAMILY_PER_LEVEL == 2
     assert not g.win_condition_met()
     for i in range(2):
@@ -255,9 +359,58 @@ def main():
         g.player.rect.center = cage["rect"].center
         g.update_playing(1 / 60)
     assert len(g.player.freed) == 2 and len(g.followers) == 2
-    assert g.win_condition_met(), "win condition should be met after 2 rescues"
+    # rescuing the family alone is NOT enough: the boss must fall first
+    assert not g.win_condition_met(), \
+        "win condition met without defeating the boss"
+    assert g.boss is not None and not g.boss.dead
+    assert g.exits == [], "portal must not exist while the boss is alive"
+    g._kill_poacher(g.boss)
+    assert g.win_condition_met(), \
+        "win condition should be met after boss defeat + 2 rescues"
     assert g.grid[g.cages[0]["rect"].top // SPRITE_SIZE][g.cages[0]["rect"].left // SPRITE_SIZE] == FLOOR
-    print(f"cage rescue + win condition: OK (freed {g.player.freed})")
+    # the exit portal opened on the tile where the boss died
+    assert len(g.exits) == 1, "boss death should open the exit portal"
+    portal = g.exits[0]
+    bx, by = g.boss.rect.center
+    assert abs(portal.centerx - bx) <= SPRITE_SIZE * 2 \
+        and abs(portal.centery - by) <= SPRITE_SIZE * 2, \
+        "exit portal should open where the boss died"
+    print(f"cage rescue + win condition: OK (freed {g.player.freed}, boss defeated)")
+
+    # --- 5a. family follows single-file behind the hero ---
+    from monkey_game.config import PLAYER_SPEED, FOLLOW_GAP
+    g5 = Game(screen, map_seed=4242)
+    g5.new_game()
+    g5.state = "playing"
+    # rescue two members (teleport onto cages), then walk right for a while
+    for cage in g5.cages[:2]:
+        g5.player.rect.center = cage["rect"].center
+        g5.update_playing(1 / 60)
+    assert len(g5.followers) == 2
+    # the portal does not open while the boss still lives
+    assert g5.exits == [], "portal opened before the boss died"
+    g5._kill_poacher(g5.boss)
+    assert len(g5.exits) == 1, "boss death should open the portal"
+    px, py = g5.player.rect.center
+    for _ in range(240):  # 4 seconds of movement at 60 fps
+        g5.player.rect.center = (px + _, py)  # teleport along a straight line
+        g5.update_playing(1 / 60)
+    hero = pygame.math.Vector2(g5.player.rect.center)
+    for i, member in enumerate(g5.followers):
+        pos = g5.follower_positions[member]
+        gap = (i + 1) * FOLLOW_GAP
+        # each member trails the hero along the walked path, in order,
+        # with the expected spacing (conga line, not a swarm)
+        assert hero.x - pos.x > gap * 0.5, \
+            f"{member} is not behind the hero: {pos} vs {hero}"
+        assert abs((hero.x - pos.x) - gap) < gap * 0.25, \
+            f"{member} spacing off: expected ~{gap}px behind, got {hero.x - pos.x}"
+        assert g5.follower_dirs.get(member) == "right", \
+            f"{member} should face right while the hero walks right"
+    pos0, pos1 = (g5.follower_positions[m] for m in g5.followers)
+    assert abs(pos0.x - pos1.x) >= FOLLOW_GAP * 0.8, \
+        "the two members should stand one gap apart, not stacked"
+    print("single-file family follow: OK")
 
     # --- 5b. cages and enemies are solid: player cannot walk through ---
     g3 = Game(screen, map_seed=4242)
@@ -269,8 +422,9 @@ def main():
     # list, so an enemy may share a tile with a cage — that is fine, the cage
     # is walkable until rescued. Verify against the pre-cage floor instead by
     # re-running the generator with the same seed and checking the raw grid.
-    for lvl in story.LEVELS:
-        grid, decor, spawn, cages, exits, enemies, pickups, animals, portal_desc = world.build_level(lvl["theme"], seed=4242)
+    for idx, lvl in enumerate(story.LEVELS):
+        grid, decor, spawn, _end_zone, cages, exits, enemies, pickups, animals, portal_desc = \
+            world.build_level(lvl["theme"], seed=4242 + idx, level_index=idx)
         cage_set = set(cages)
         for (ey, ex) in enemies:
             if (ey, ex) in cage_set:
@@ -280,23 +434,43 @@ def main():
     print("enemy spawn placement: OK (all on walkable tiles)")
 
     # --- 5c. tall walk-behind structures (2-5 tiles) exist on every level,
-    #     their base tiles stay solid, and the hero sprite is 4x pixels ---
-    from monkey_game.config import tall_height, tall_type
-    for lvl in story.LEVELS:
-        grid, decor, spawn, cages, exits, enemies, pickups, animals, portal_desc = world.build_level(lvl["theme"], seed=4242)
+    #     their base tiles stay solid while the art above is walkable, and
+    #     the hero sprite is 4x pixels ---
+    from monkey_game.config import (tall_height, tall_type, TALL_BEHIND, WALL,
+                                    TALL_BASE, REGION_DECOR_BASE)
+    for idx, lvl in enumerate(story.LEVELS):
+        tlw, tlh = world.level_dims(idx, 4242 + idx)
+        grid, decor, spawn, _end_zone, cages, exits, enemies, pickups, animals, portal_desc = \
+            world.build_level(lvl["theme"], seed=4242 + idx, level_index=idx)
         tall_count = 0
         heights = set()
-        for y in range(world.LEVEL_H):
-            for x in range(world.LEVEL_W):
-                h = tall_height(decor[y][x])
-                if h:
-                    tall_count += 1
-                    assert 2 <= h <= 5, f"{lvl['id']}: bad tall height {h}"
-                    heights.add(h)
+        for y in range(tlh):
+            for x in range(tlw):
+                d = decor[y][x]
+                # region material markers (>= REGION_DECOR_BASE) also decode
+                # as tall ids, so only ids in [TALL_BASE, REGION_DECOR_BASE)
+                # count as tall-structure decor
+                if not (TALL_BASE <= d < REGION_DECOR_BASE):
+                    continue
+                # every tall-structure base tile must remain a solid WALL,
+                # and every walk-behind tile must be the walkable TALL_BEHIND
+                h = tall_height(d)
+                assert 2 <= h <= 5, f"{lvl['id']}: bad tall height {h}"
+                heights.add(h)
+                if grid[y][x] == TALL_BEHIND:
+                    continue  # should not happen (behind tiles carry no decor)
+                assert grid[y][x] == WALL, \
+                    f"{lvl['id']}: tall base at ({y},{x}) is not solid"
+                tall_count += 1
         assert tall_count > 0, f"{lvl['id']}: no tall walk-behind structures placed"
         assert len(heights) >= 2, f"{lvl['id']}: only one tall height used: {heights}"
+        # the walk-behind art really is walkable somewhere: every level must
+        # contain at least one TALL_BEHIND tile
+        assert any(t == TALL_BEHIND for row in grid for t in row), \
+            f"{lvl['id']}: no walkable tiles under tall structure art"
+        assert TALL_BEHIND not in SOLID_TILES, "walk-behind tiles must not be solid"
     # character sprites render at 4x the pixels (2x per dimension => 4x area)
-    monkey_surf = g.bank.monkey["down"]
+    monkey_surf = g.bank.monkey_standing["down"]
     from monkey_game.entities import PLAYER_SPEED, ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED
     # movement speeds are consistent: player is the fastest, chase > patrol
     assert PLAYER_SPEED > ENEMY_CHASE_SPEED > ENEMY_PATROL_SPEED > 0, \
@@ -354,10 +528,27 @@ def main():
     # player's rect must never pass THROUGH an enemy's tile.
     g3.state = "playing"
     g3._refresh_solids()
-    foe = g3.poachers[0]
+    # pick a poacher standing in open floor with TWO free tiles to its left:
+    # the hero's rect spans most of a tile, so placing him against the poacher
+    # reaches back into the next tile (corridor walls hug some spawn tiles)
+    foe = None
+    for p in g3.poachers:
+        # align the hero's row with the foe's and stand against its left edge
+        py = p.rect.centery
+        px = p.rect.left - p.rect.width  # hero's left edge, one tile back
+        tiles = [(yy, xx)
+                 for yy in range(py // SPRITE_SIZE - 1, py // SPRITE_SIZE + 2)
+                 for xx in range(px // SPRITE_SIZE, p.rect.left // SPRITE_SIZE)]
+        if (0 <= min(t for t, _ in tiles) and max(t for t, _ in tiles) < len(g3.grid)
+                and all(g3.grid[ty][tx] not in SOLID_TILES for ty, tx in tiles)):
+            foe = p
+            break
+    assert foe is not None, "no poacher with open floor to its left"
     # place the player directly against the foe's left edge on the same row
     g3.player.rect.centery = foe.rect.centery
     g3.player.rect.centerx = foe.rect.left - g3.player.rect.width // 2 - 2
+    assert not blocks_tile(g3.player.rect, g3.grid), \
+        "test placed the hero inside a wall next to the poacher"
     hp_before = g3.player.hp
     # the earlier cage test may have left the player invulnerable; clear it
     g3.player.inv_until = 0
@@ -376,30 +567,100 @@ def main():
     assert not passed_through, "player walked through an enemy!"
     print("enemy solidity + touch damage: OK")
 
-    # --- 6. coconut attack: thrown coconuts kill poachers (Zelda-style) ---
+    # --- 6. coconut attack: melee poacher dies in 2 hits, ranged in 3,
+    #         boss in 4; the health bar tracks remaining hits ---
     g4 = Game(screen, map_seed=4242)
     g4.new_game()
     g4.state = "playing"
-    # pick a live poacher and aim the hero at it from a distance
-    foe = g4.poachers[0]
-    g4.player.rect.center = foe.rect.center
-    g4.player.dir = "right"
-    # place the hero one tile to the left of the foe on the same row
-    g4.player.rect.centery = foe.rect.centery
-    g4.player.rect.centerx = foe.rect.centerx - SPRITE_SIZE
-    n_before = len(g4.poachers)
-    g4.last_coconut = -10_000  # bypass cooldown
-    g4.throw_coconut()
-    assert len(g4.coconuts) == 1, "coconut was not thrown"
-    # simulate the projectile until it hits (or times out)
-    killed = False
-    for _ in range(240):
-        g4._update_coconuts(1 / 60)
-        if len(g4.poachers) < n_before:
-            killed = True
+    assert g4.boss.max_hp == 4 and g4.boss.hp == 4, "boss should soak 4 hits"
+    for q in g4.poachers:
+        want = 3 if q.weapon == Poacher.WEAPON_RIFLE else (
+            2 if q.weapon == Poacher.WEAPON_MACHETE else None)
+        if want is not None:
+            assert q.max_hp == want and q.hp == want, \
+                f"{q.weapon} enemy hp should be {want}"
+    # Choose an actually open neighboring tile so the projectile starts on
+    # valid ground even when a generated enemy stands beside a wall.
+    foe = None
+    facing = None
+    hero_tile = None
+    for candidate in g4.poachers:
+        if candidate.weapon != Poacher.WEAPON_MACHETE:
+            continue  # exercise the 2-hit melee case here
+        fy, fx = candidate.tile_pos
+        for dy, dx, direction in ((0, -1, "right"), (0, 1, "left"),
+                                  (-1, 0, "down"), (1, 0, "up")):
+            sy, sx = fy + dy, fx + dx
+            if (0 <= sy < g4.level_h and 0 <= sx < g4.level_w
+                    and g4.grid[sy][sx] not in SOLID_TILES):
+                foe, facing, hero_tile = candidate, direction, (sy, sx)
+                break
+        if foe is not None:
             break
-    assert killed, "thrown coconut never killed a poacher"
-    print("coconut attack: OK (poacher defeated by thrown coconut)")
+    assert foe is not None, "no poacher has a walkable firing position"
+    g4.player.rect.center = ((hero_tile[1] * SPRITE_SIZE + SPRITE_SIZE // 2),
+                             (hero_tile[0] * SPRITE_SIZE + SPRITE_SIZE // 2))
+    g4.player.dir = facing
+    n_before = len(g4.poachers)
+
+    def throw_and_wait():
+        """Throw one coconut toward the foe; return True if it landed."""
+        g4.last_coconut = -10_000  # bypass cooldown
+        g4.throw_coconut()
+        assert len(g4.coconuts) == 1, "coconut was not thrown"
+        for _ in range(240):
+            g4._update_coconuts(1 / 60)
+            if not g4.coconuts:
+                return True
+        return False
+
+    # first hit: hp drops but the melee poacher survives (2 hits to kill)
+    landed = throw_and_wait()
+    assert landed and not foe.dead and foe.hp == 1, \
+        f"melee poacher should survive 1 hit (hp={foe.hp})"
+    # the foe may have wandered off the firing line: re-aim before hit two
+    fy, fx = foe.tile_pos
+    for dy, dx, direction in ((0, -1, "right"), (0, 1, "left"),
+                              (-1, 0, "down"), (1, 0, "up")):
+        sy, sx = fy + dy, fx + dx
+        if (0 <= sy < g4.level_h and 0 <= sx < g4.level_w
+                and g4.grid[sy][sx] not in SOLID_TILES):
+            facing, hero_tile = direction, (sy, sx)
+            break
+    g4.player.rect.center = ((hero_tile[1] * SPRITE_SIZE + SPRITE_SIZE // 2),
+                             (hero_tile[0] * SPRITE_SIZE + SPRITE_SIZE // 2))
+    g4.player.dir = facing
+    landed = throw_and_wait()
+    assert landed and foe.dead, "melee poacher should die on the 2nd hit"
+    assert len(g4.poachers) == n_before - 1, "defeated poacher not removed"
+    print("coconut attack: OK (melee poacher dies in exactly 2 hits)")
+
+    # a wounded enemy draws a health bar; a full-hp one does not. Both
+    # renders share the same sprite pixels, so any difference is the bar.
+    # (Render around the foe's actual position: the sprite sits centred on
+    # its rect, and the bar floats above the head.)
+    foe.dead = False  # draw() early-returns for dead foes
+    foe.hp = 2
+    cx, cy = foe.rect.center
+    canvas = pygame.Surface((SPRITE_SIZE * 2, SPRITE_SIZE * 2))
+    intact = canvas.copy()
+    intact.fill((0, 0, 0))
+    foe.draw(intact, g4.bank, cam_x=cx - SPRITE_SIZE,
+             cam_y=cy - SPRITE_SIZE)   # full hp: no bar yet
+    intact_px = sum(1 for x in range(SPRITE_SIZE * 2)
+                    for y in range(SPRITE_SIZE * 2)
+                    if tuple(intact.get_at((x, y))) != (0, 0, 0, 255))
+    foe.hp = 1
+    wounded = canvas.copy()
+    wounded.fill((0, 0, 0))
+    foe.draw(wounded, g4.bank, cam_x=cx - SPRITE_SIZE,
+             cam_y=cy - SPRITE_SIZE)   # hp 1/2: bar appears
+    bar_px = sum(1 for x in range(SPRITE_SIZE * 2)
+                 for y in range(SPRITE_SIZE * 2)
+                 if intact.get_at((x, y)) != wounded.get_at((x, y)))
+    assert intact_px > 0, "poacher sprite failed to render"
+    assert bar_px > 0, "health bar not drawn for a wounded enemy"
+    print("health bar: OK (drawn after first hit)")
 
     # --- 7. coconut is rate-limited (cooldown) ---
     g4.last_coconut = pygame.time.get_ticks()
@@ -411,8 +672,35 @@ def main():
     assert len(g4.coconuts) == before + 1, "throw blocked outside cooldown"
     print("coconut cooldown: OK")
 
+    # --- 7b. coconut: 3x faster (18 tiles/s) and limited to 15 tiles ---
+    assert Coconut.SPEED == 18.0, "coconut should travel at 18 tiles/s (3x)"
+    assert Coconut.RANGE_TILES == 15, "coconut range should be 15 tiles"
+    # find a row with >=16 open tiles for a clean unobstructed flight
+    flight = None
+    for ry in range(g4.level_h):
+        rx = next((rx for rx in range(g4.level_w - 16)
+                   if all(g4.grid[ry][rx + k] not in SOLID_TILES
+                          for k in range(16))), None)
+        if rx is not None:
+            c = Coconut(g4, ry, rx, "right")
+            start_x = c.rect.centerx
+            frames = 0
+            while not c.dead and frames < 600:
+                c.update(1 / 60, g4.grid)
+                frames += 1
+            moved = (c.rect.centerx - start_x) / SPRITE_SIZE
+            assert c.dead, "coconut never expired"
+            assert abs(moved - 15) < 0.3, f"coconut flew {moved:.2f} tiles, not 15"
+            assert 48 <= frames <= 52, \
+                f"coconut flight time {frames} frames; 15 tiles @ 18 t/s ~ 50"
+            flight = True
+            break
+    assert flight, "no open corridor found for coconut range test"
+    print("coconut speed + range: OK (18 tiles/s, dies after 15 tiles)")
+
     # --- 8. full playthrough simulation: clear all 5 levels ---
-    # win condition per level: rescue 2 family members -> exit portal opens
+    # win condition per level: defeat the boss + rescue 2 family members
+    # -> exit portal appears
     g2 = Game(screen, map_seed=4242)
     g2.new_game()
     g2.state = "playing"
@@ -423,8 +711,13 @@ def main():
         for cage in g2.cages[:FAMILY_PER_LEVEL]:
             g2.player.rect.center = cage["rect"].center
             g2.update_playing(1 / 60)
+        # the portal stays hidden until the boss of this level is defeated
+        assert not g2.win_condition_met(), \
+            f"{lvl['id']}: win condition met while boss alive"
+        g2._kill_poacher(g2.boss)
         assert g2.win_condition_met(), f"{lvl['id']}: win condition not met"
-        # walk to the exit door
+        # walk to the exit door (opened where the boss died)
+        assert len(g2.exits) == 1, f"{lvl['id']}: boss death should open a portal"
         door = g2.exits[0]
         g2.player.rect.center = door.center
         g2.update_playing(1 / 60)
@@ -445,6 +738,16 @@ def main():
     g2.draw_endscreen("WIN", (255, 215, 0), "hint")
     print("render states: OK")
 
+    # Exercise each new regional ground/structure palette in the real renderer.
+    art_game = Game(screen, map_seed=4242)
+    art_game.new_game()
+    for i, lvl in enumerate(story.LEVELS):
+        art_game.level_index = i
+        art_game.load_level(i)
+        art_game.draw_playing()
+        art_game._draw_story_backdrop(lvl["theme"])
+    print("regional art rendering: OK (all five locations)")
+
     # --- 10. victory cutscene: field reunion -> walk home -> THE END ---
     import pygame as _pg
     g2.cutscene_start = _pg.time.get_ticks() / 1000.0
@@ -458,6 +761,150 @@ def main():
     elapsed = _pg.time.get_ticks() / 1000.0 - g2.cutscene_start
     assert elapsed >= 17.0
     print("victory cutscene: OK (reunion -> homecoming -> THE END)")
+
+    # --- 11. knockback never pushes the hero into a wall ---
+    kb_game = Game(screen, map_seed=4242)
+    kb_game.new_game()
+    grid = kb_game.grid
+    # find a walkable tile with a solid tile directly to its right
+    found = False
+    for ty in range(1, kb_game.level_h - 1):
+        for tx in range(1, kb_game.level_w - 1):
+            if (grid[ty][tx] not in SOLID_TILES
+                    and grid[ty][tx + 1] in SOLID_TILES):
+                found = True
+                break
+        if found:
+            break
+    assert found, "no tile next to a wall found in test map"
+    kb_game.player.rect.center = (
+        tx * SPRITE_SIZE + SPRITE_SIZE // 2, ty * SPRITE_SIZE + SPRITE_SIZE // 2)
+    # attacker sits to the LEFT of the hero, so knockback pushes him right,
+    # straight into the wall
+    attacker = pygame.Rect((tx - 1) * SPRITE_SIZE, ty * SPRITE_SIZE,
+                           SPRITE_SIZE, SPRITE_SIZE)
+    before = kb_game.player.rect.copy()
+    kb_game._knock_back_player(attacker)
+    after = kb_game.player.rect
+    assert not blocks_tile(after, grid), \
+        "knockback pushed the hero into a wall"
+    assert after.center == before.center or after.centerx > before.centerx, \
+        "knockback should push away from the attacker when possible"
+    print("knockback wall safety: OK")
+
+    # --- 12. water tiles are walkable but slow the hero to 50% ---
+    from monkey_game.config import WATER, WATER_SLOW_FACTOR, PLAYER_SPEED
+    w_game = Game(screen, map_seed=4242)
+    w_game.new_game()
+    # find the WATER tile whose water-run-to-its-right is longest: the hero
+    # wades at half speed while ON water and returns to full speed once off,
+    # so the measurement is only meaningful while the run lasts. (Jungle
+    # rivers are often only 1-2 tiles wide, so the first water tile found
+    # top-down may sit at a river's edge.)
+    wtile = None
+    best_run = -1
+    for ty in range(w_game.level_h):
+        run = 0
+        for tx in range(w_game.level_w):
+            run = run + 1 if w_game.grid[ty][tx] == WATER else 0
+            if run > best_run:
+                best_run = run
+                wtile = (ty, tx - run + 1)
+    assert wtile is not None, "test level contains no water tiles"
+    assert w_game.grid[wtile[0]][wtile[1]] == WATER
+    assert WATER not in SOLID_TILES, "water should be walkable"
+    w_game.player.rect.center = (wtile[1] * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                 wtile[0] * SPRITE_SIZE + SPRITE_SIZE // 2)
+    assert w_game.player.on_water(w_game.grid), "hero on water not detected"
+
+    class RightKeys:
+        def __getitem__(self, k):
+            return k == pygame.K_RIGHT
+
+    # measure distance travelled on water in 1s; stop counting once the hero
+    # wades off the water run (leaving the water restores full speed)
+    w0 = w_game.player.rect.centerx
+    frames_on_water = 60
+    for i in range(60):
+        w_game.player.update(1 / 60, RightKeys(), w_game.grid, w_game.solid_objects)
+        if not w_game.player.on_water(w_game.grid):
+            frames_on_water = i
+            break
+    water_dist = w_game.player.rect.centerx - w0
+    expected = PLAYER_SPEED * WATER_SLOW_FACTOR * frames_on_water / 60
+    # on plain floor the hero covers ~PLAYER_SPEED px/s; water must halve it
+    assert 0 < water_dist <= expected + 2, \
+        f"water movement not slowed to {WATER_SLOW_FACTOR:.0%}: " \
+        f"{water_dist}px in {frames_on_water} frames (expected <= {expected:.0f}px)"
+    # a wall directly to the right still blocks movement (water != solid walls)
+    wall_near = None
+    for ty in range(2, w_game.level_h - 2):
+        for tx in range(2, w_game.level_w - 2):
+            if (w_game.grid[ty][tx] in SOLID_TILES
+                    and w_game.grid[ty][tx - 1] not in SOLID_TILES
+                    and w_game.grid[ty][tx - 2] in SOLID_TILES):
+                wall_near = (ty, tx)
+                break
+        if wall_near:
+            break
+    if wall_near:
+        wty, wtx = wall_near
+        # pygame centers are (x, y): stand in the open tile left of the block
+        w_game.player.rect.center = ((wtx - 1) * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                     wty * SPRITE_SIZE + SPRITE_SIZE // 2)
+        assert not w_game.player.on_water(w_game.grid)
+        for _ in range(120):
+            w_game.player.update(1 / 60, RightKeys(), w_game.grid, w_game.solid_objects)
+        assert w_game.player.rect.right <= wtx * SPRITE_SIZE + 1, \
+            "thick wall still blocks the hero"
+    print(f"water movement: OK (walkable, slowed to {water_dist}px vs {int(PLAYER_SPEED)}px)")
+
+    # --- 12b. swamp/sand/mud tiles are walkable but slow the hero to 50% ---
+    from monkey_game.config import SWAMP, SAND, MUD, SLOW_TILES
+    assert {SWAMP, SAND, MUD} <= SLOW_TILES
+    assert not (SLOW_TILES & SOLID_TILES), "soft ground must stay walkable"
+    soft_tiles = set()
+    for ty in range(w_game.level_h):
+        for tx in range(w_game.level_w):
+            if w_game.grid[ty][tx] in (SWAMP, SAND, MUD):
+                soft_tiles.add(w_game.grid[ty][tx])
+    # the jungle theme's swamp region is always generated: SWAMP must appear
+    assert SWAMP in soft_tiles, \
+        f"no soft-ground tiles in the jungle level (found {soft_tiles})"
+    # every level also has scattered soft-ground drifts (sand or mud)
+    assert MUD in soft_tiles or SAND in soft_tiles, \
+        f"no scattered soft-ground drifts in the jungle level: {soft_tiles}"
+    # and each theme renders its soft tiles without errors (visual check)
+    from monkey_game.sprites import tile_surface as _tile_surf
+    for _soft in sorted(soft_tiles):
+        _tile_surf(w_game.bank, _soft, "jungle", 0, 1, 1)
+    stype = SWAMP
+    stop = None
+    for ty in range(2, w_game.level_h - 2):
+        for tx in range(2, w_game.level_w - 2):
+            if w_game.grid[ty][tx] == stype and \
+                    w_game.grid[ty][tx + 1] == stype:
+                stop = (ty, tx)
+                break
+        if stop:
+            break
+    assert stop is not None, "no two adjacent soft-ground tiles to walk across"
+    sty, stx = stop
+    # the hero rect spans ~2/3 of a tile, so align its top-left inside the
+    # soft tiles: every overlapped tile is soft ground here
+    w_game.player.rect.topleft = (stx * SPRITE_SIZE + 4,
+                                  sty * SPRITE_SIZE + 4)
+    assert w_game.player.on_slow_tile(w_game.grid), \
+        f"hero on {stype} not detected as on soft ground"
+    s0 = w_game.player.rect.centerx
+    for _ in range(60):
+        w_game.player.update(1 / 60, RightKeys(), w_game.grid,
+                             w_game.solid_objects)
+    sdist = w_game.player.rect.centerx - s0
+    assert 0 < sdist <= PLAYER_SPEED * WATER_SLOW_FACTOR + 2, \
+        f"soft-ground movement not slowed to 50%: {sdist}px"
+    print(f"soft-ground tiles: OK (swamp/sand/mud walkable, slowed to "
+          f"{sdist}px vs {int(PLAYER_SPEED)}px)")
 
     print("\nALL REMAKE TESTS PASSED")
     pygame.quit()

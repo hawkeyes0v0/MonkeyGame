@@ -1,1 +1,1 @@
-"""Monkey Quest: Save the Family — a GBA/Zelda-style action game in pygame."""
+"""Monkey Family Rescue: The Great Poacher Trail — a GBA/Zelda-style action game in pygame."""

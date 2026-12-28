@@ -1,14 +1,17 @@
 """Main game orchestration: title, story screens, exploration, combat, victory."""
 
 import collections
+import random as _random
 import pygame
 
 from . import story
-from .config import SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR, FAMILY_PER_LEVEL
+from .config import (SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR,
+                     FAMILY_PER_LEVEL, FOLLOW_GAP)
 from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
-from .world import LEVEL_W, LEVEL_H
-from .config import tall_height, tall_type, SOLID_TILES
+from .world import level_dims
+from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
+                     region_material, REGION_DECOR_BASE)
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
 
 
@@ -37,6 +40,8 @@ class Game:
         self.exits = []
         self.followers = []        # list of rescued family member ids
         self.follower_positions = {}  # member id -> pygame.math.Vector2
+        self.follower_dirs = {}    # member id -> facing direction string
+        self.follower_anim = {}       # member id -> walk-cycle phase
         self.trail = collections.deque(maxlen=400)  # player position history
         self.message = ""
         self.message_until = 0
@@ -55,6 +60,8 @@ class Game:
         self.player.freed = []
         self.followers = []
         self.follower_positions = {}
+        self.follower_dirs = {}
+        self.follower_anim = {}
         self.trail.clear()
         self.load_level(0)
         self.state = "story"
@@ -63,9 +70,13 @@ class Game:
     def load_level(self, index):
         lvl = story.LEVELS[index]
         self.current_theme = lvl["theme"]
-        (self.grid, self.decor, spawn, cage_pos, exit_pos,
+        # each level has its own size/shape/direction; keep w/h for the
+        # camera, rendering and collision bounds
+        self.level_w, self.level_h = level_dims(index, self.map_seed + index)
+        (self.grid, self.decor, spawn, end_zone, cage_pos, exit_pos,
          enemy_pos, pickup_pos, animal_pos, portal_desc) = world.build_level(
-            lvl["theme"], seed=self.map_seed + index)
+            lvl["theme"], seed=self.map_seed + index, level_index=index)
+        self.end_zone = end_zone
         self.portal_desc = portal_desc
 
         self.player = Monkey(self, spawn[0], spawn[1])
@@ -80,28 +91,26 @@ class Game:
         for (cy, cx) in cage_pos:
             self.cages.append({"rect": tile_rect(cy, cx).copy(), "used": False})
 
-        # exits are multi-tile footprints: one rect per portal
-        self.exits = [pygame.Rect(ex * SPRITE_SIZE, ey * SPRITE_SIZE,
-                                  ew * SPRITE_SIZE, eh * SPRITE_SIZE)
-                      for (ey, ex, ew, eh) in exit_pos]
+        # the exit portal is NOT placed by the map generator: it opens on
+        # the tile where the level's boss dies (see _spawn_portal)
+        self.exits = []
 
         self.poachers = []
         for i, (ey, ex) in enumerate(enemy_pos):
             # most enemies carry machetes; a few (roughly one in four) have
             # rifles. The level's end tile gets the boss, who wields both a
-            # rifle AND a large sword.
+            # rifle AND a large sword. Durability is fixed per weapon class
+            # (see Poacher.MAX_HP_BY_WEAPON): melee 2 hits, ranged 3.
             weapon = (Poacher.WEAPON_RIFLE if i % 4 == 3 else Poacher.WEAPON_MACHETE)
             p = Poacher(self, ey, ex, self.current_theme, weapon=weapon)
-            p.hp = 4 + self.level_index + (2 if weapon == Poacher.WEAPON_RIFLE else 0)
             p.attack = 2 + self.level_index
             self.poachers.append(p)
         self.bullets = []
 
-        # --- boss guard at the level's far (east) edge, in a walkable tile ---
+        # --- boss guard at the level's end zone, in a walkable tile ---
         boss_ey, boss_ex = self._find_boss_spot()
         boss = Poacher(self, boss_ey, boss_ex, self.current_theme,
                        weapon=Poacher.WEAPON_BOSS)
-        boss.hp = 12 + 4 * self.level_index
         boss.attack = 3 + self.level_index
         self.poachers.append(boss)
         self.boss = boss
@@ -113,32 +122,55 @@ class Game:
 
         self.followers = []
         self.follower_positions = {}
+        self.follower_dirs = {}
+        self.follower_anim = {}
         self.trail.clear()
         self.message = ""
         self.bullets = []
 
     def _find_boss_spot(self):
-        """Locate a walkable tile near the far EAST edge of the level — the
-        boss guards the end of the stage. Falls back to the rightmost walkable
-        tile found anywhere."""
-        best = None
-        for tx in range(LEVEL_W - 2, 0, -1):
-            for ty in range(1, LEVEL_H - 1):
-                if self.grid[ty][tx] not in SOLID_TILES:
-                    return ty, tx
-            if best is None:
-                for ty in range(1, LEVEL_H - 1):
-                    if self.grid[ty][tx] not in SOLID_TILES:
-                        best = (ty, tx)
-                        break
-        if best is None:
-            # last resort: any walkable tile
-            for ty in range(1, LEVEL_H - 1):
-                for tx in range(1, LEVEL_W - 1):
-                    if self.grid[ty][tx] not in SOLID_TILES:
+        """Locate the boss's tile: the walkable tile nearest the level's END
+        zone (the far end of the trail in the level's travel direction, which
+        is random per seed). The generator hands us the end zone it carved
+        for, so the boss always guards the level's real end. The exit portal
+        later opens where the boss dies, so the boss guards the stage's end.
+        Falls back to the walkable tile farthest from the player spawn."""
+        end_y, end_x = self.end_zone
+        # scan outward from the end-zone centre in rings of Chebyshev
+        # distance and return the closest walkable tile
+        for d in range(0, min(self.level_w, self.level_h)):
+            for ty in range(max(1, end_y - d), min(self.level_h - 1, end_y + d + 1)):
+                for tx in range(max(1, end_x - d), min(self.level_w - 1, end_x + d + 1)):
+                    if max(abs(ty - end_y), abs(tx - end_x)) == d \
+                            and self.grid[ty][tx] not in SOLID_TILES:
                         return ty, tx
-            return 1, 1
+        # unreachable in practice; last resort: any walkable tile
+        spawn = self.player.tile_pos
+        best, best_d = (1, 1), -1
+        for ty in range(1, self.level_h - 1):
+            for tx in range(1, self.level_w - 1):
+                if self.grid[ty][tx] not in SOLID_TILES:
+                    dd = abs(ty - spawn[0]) + abs(tx - spawn[1])
+                    if dd > best_d:
+                        best, best_d = (ty, tx), dd
         return best
+
+    def _spawn_portal(self, boss):
+        """Open the exit portal on the boss's death tile: a 2x2 footprint
+        of walkable floor centred where the boss fell. The portal only
+        APPEARS once the win condition is met (boss dead + 2 family
+        members rescued); win_condition_met() gates drawing and use."""
+        pw = ph = 2
+        bx, by = boss.rect.centerx, boss.rect.centery
+        left = max(0, min(self.level_w - pw, bx // SPRITE_SIZE))
+        top = max(0, min(self.level_h - ph, by // SPRITE_SIZE))
+        for y in range(top, top + ph):
+            for x in range(left, left + pw):
+                if self.grid[y][x] in SOLID_TILES:
+                    self.grid[y][x] = FLOOR
+        rect = pygame.Rect(left * SPRITE_SIZE, top * SPRITE_SIZE,
+                           pw * SPRITE_SIZE, ph * SPRITE_SIZE)
+        self.exits = [rect]
 
     # ------------------------------------------------------------------
     def run(self):
@@ -206,8 +238,8 @@ class Game:
         # record trail for the family followers
         self.trail.append(self.player.rect.center)
 
-        # followers line up behind the hero
-        self.update_followers()
+        # family follows single-file behind the hero
+        self.update_followers(dt)
 
         # cages: touch to rescue a family member (cages are solid until freed)
         for cage in self.cages:
@@ -220,7 +252,7 @@ class Game:
                 self.show_message(f"{member.capitalize()} rescued! ({len(self.player.freed)} family free)", 2500)
                 self.player.psi_points += 1
                 if self.win_condition_met():
-                    self.show_message("The exit door has OPENED!", 3000)
+                    self.show_message("The exit portal has OPENED!", 3000)
 
         # pickups
         for pk in list(self.pickups):
@@ -268,8 +300,8 @@ class Game:
             self.state = "gameover"
             return
 
-        # hazard tiles (lava, fire, spikes, thorns, ice) damage the player
-        # while standing on them
+        # hazard tiles (lava, fire, spikes) damage the player while standing
+        # on them
         self._hazard_damage(now)
         if self.player.hp <= 0:
             self.state = "gameover"
@@ -278,7 +310,7 @@ class Game:
         # thrown coconuts: fly, hit poachers, die on walls
         self._update_coconuts(dt)
 
-        # exit portal: win condition met (2 family members rescued)?
+        # exit portal: win condition met (boss defeated + family rescued)?
         if self.win_condition_met():
             for door in self.exits:
                 if self.player.rect.colliderect(door):
@@ -286,7 +318,13 @@ class Game:
                     return
 
     def _knock_back_player(self, from_rect):
-        """Push the hero away from an enemy that touched him."""
+        """Push the hero away from an enemy that touched him.
+
+        The push is applied through the player's wall-sliding movement so it
+        can never shove him into a wall: axes that would collide are simply
+        dropped (the enemy rect is passed as an extra solid so the push also
+        respects the attacker's body).
+        """
         px, py = self.player.rect.center
         ex, ey = from_rect.center
         dx, dy = px - ex, py - ey
@@ -294,18 +332,18 @@ class Game:
             dx, dy = 1, 0
         length = max(1, (dx * dx + dy * dy) ** 0.5)
         kb = SPRITE_SIZE  # one tile of knockback
-        self.player.rect.center = (
-            int(px + dx / length * kb), int(py + dy / length * kb))
+        self.player.slide(dx / length * kb, dy / length * kb,
+                          self.grid, (from_rect,))
 
     def _hazard_damage(self, now):
         """Apply damage-over-time while the hero stands on a hazard tile
-        (lava, fire, spikes, thorns, ice). Damage is throttled to once per
+        (lava, fire, spikes). Damage is throttled to once per
         second per hazard type via the player's invulnerability window."""
         from .config import HAZARD_TILES, HAZARD_DAMAGE
         if not HAZARD_TILES:
             return
         ty, tx = self.player.tile_pos
-        if not (0 <= ty < LEVEL_H and 0 <= tx < LEVEL_W):
+        if not (0 <= ty < self.level_h and 0 <= tx < self.level_w):
             return
         tile = self.grid[ty][tx]
         if tile in HAZARD_TILES:
@@ -325,7 +363,8 @@ class Game:
         self.coconuts.append(c)
 
     def _update_coconuts(self, dt):
-        """Move all live coconuts; remove those that hit a poacher or a wall."""
+        """Move all live coconuts; each hit costs a poacher 1 hp (its health
+        bar shrinks). Enemies die only when their bar is empty."""
         if not self.coconuts:
             return
         survivors = []
@@ -336,7 +375,8 @@ class Game:
             hit = False
             for p in self.poachers:
                 if not p.dead and c.rect.colliderect(p.rect):
-                    self._kill_poacher(p)
+                    if p.hit(1):
+                        self._kill_poacher(p)
                     hit = True
                     break
             if not hit:
@@ -351,32 +391,87 @@ class Game:
         if poacher in self.poachers:
             self.poachers.remove(poacher)
         self.player.psi_points += 1
-        self.show_message("Poacher down! +1 PSI", 1200)
+        if poacher is self.boss:
+            # the exit portal opens on the tile where the boss falls
+            self._spawn_portal(poacher)
+            if self.win_condition_met():
+                self.show_message("Boss defeated! The exit portal appears!", 2600)
+            else:
+                self.show_message(
+                    "Boss defeated! Rescue 2 family members to open the exit!", 2600)
+        else:
+            self.show_message("Poacher down! +1 PSI", 1200)
 
-    def update_followers(self):
-        """Family members follow the hero snake-style: each one tracks the
-        trail position of the entity ahead of it, moving at exactly the
-        player's speed (PLAYER_SPEED px/sec)."""
+    def update_followers(self, dt):
+        """Family members walk single-file behind the hero, EarthBound-style.
+
+        Each member keeps a per-pixel position and steers to the point on
+        the hero's recorded trail one `FOLLOW_GAP` px behind it — so the
+        line bends around corners and obstacles exactly like the hero's own
+        path, and every member trails at the hero's speed."""
         if not self.followers or not self.trail:
             return
         from .config import PLAYER_SPEED
-        # distance between followers, in trail samples (frames at 60 fps)
-        gap = max(1, int(round(PLAYER_SPEED / 60)))
         head = pygame.math.Vector2(self.trail[-1])
-        prev = head
+        # the hero's own heading (last real trail segment) — followers use
+        # it when they are stationary at their spot in the line
+        hero_heading = (pygame.math.Vector2(self.trail[-1])
+                        - pygame.math.Vector2(self.trail[-2])
+                        if len(self.trail) > 1 else None)
+        step = PLAYER_SPEED * dt
+
+        def point_behind(along):
+            """Walk `along` px back through the trail from the newest
+            sample; returns the interpolated position (head if trail is
+            too short)."""
+            acc = 0.0
+            for j in range(len(self.trail) - 1, 0, -1):
+                cur = pygame.math.Vector2(self.trail[j])
+                prev = pygame.math.Vector2(self.trail[j - 1])
+                seg = cur - prev
+                seg_len = seg.length()
+                if seg_len <= 0:
+                    continue
+                if acc + seg_len >= along:
+                    t = (along - acc) / seg_len
+                    return cur - seg * t
+                acc += seg_len
+            return head
+
         for i, member in enumerate(self.followers):
-            idx = len(self.trail) - 1 - (i + 1) * gap
-            target = pygame.math.Vector2(self.trail[idx]) if idx >= 0 else head
-            cur = self.follower_positions.get(member, pygame.math.Vector2(target))
-            # step toward the target at the player's speed (snake follow)
+            # each member stands one gap further back in the conga line
+            target = point_behind((i + 1) * FOLLOW_GAP)
+            cur = self.follower_positions.get(
+                member, pygame.math.Vector2(target))
             dist = target - cur
-            step = PLAYER_SPEED / 60.0
+            # only step while the member still has ground to make up; a
+            # settled member neither moves nor animates (no sub-pixel
+            # jitter that would flip its facing back and forth)
+            moving = dist.length() > 0.75
             if dist.length() > step:
                 cur = cur + dist.normalize() * step
             else:
                 cur = pygame.math.Vector2(target)
             self.follower_positions[member] = cur
-            prev = cur
+            # members face the direction they are actually moving; when
+            # they catch up to the line they face the way the hero goes
+            if moving:
+                self.follower_dirs[member] = self._dir_from_vector(dist)
+            elif hero_heading is not None:
+                self.follower_dirs[member] = self._dir_from_vector(hero_heading)
+            # animate the walk cycle while the member is stepping
+            anim = self.follower_anim.get(member, 0.0)
+            self.follower_anim[member] = anim + dt * 10 if moving else 0.0
+
+    @staticmethod
+    def _dir_from_vector(vec):
+        """Pick the dominant facing (down/up/left/right) for a movement
+        vector, defaulting to down when the vector is ~zero."""
+        if abs(vec.x) < 0.5 and abs(vec.y) < 0.5:
+            return "down"
+        if abs(vec.x) > abs(vec.y):
+            return "right" if vec.x > 0 else "left"
+        return "down" if vec.y > 0 else "up"
 
     def pick_family_member(self):
         """Choose which family member is in the next cage (story order)."""
@@ -387,15 +482,18 @@ class Game:
         return "baby"
 
     def win_condition_met(self):
-        """Level is cleared once FAMILY_PER_LEVEL family members are rescued."""
-        return len(self.player.freed) >= FAMILY_PER_LEVEL
+        """Level is cleared once the boss is defeated AND FAMILY_PER_LEVEL
+        (2) family members are rescued. The exit portal only APPEARS after
+        both are true — and it opens on the tile where the boss died."""
+        return (self.boss is not None and self.boss.dead
+                and len(self.player.freed) >= FAMILY_PER_LEVEL)
 
     def _refresh_solids(self):
         """Rebuild the list of solid rects (live poachers only).
 
-        Walls/water are handled by the tile grid. Cages are walk-over: the
-        player touches them to free family members. Poachers block movement
-        until beaten.
+        Walls are handled by the tile grid; water is walkable but slows the
+        hero to 50% speed. Cages are walk-over: the player touches them to
+        free family members. Poachers block movement until beaten.
         """
         solids = []
         for p in self.poachers:
@@ -425,8 +523,8 @@ class Game:
         """Top-left corner of the view in world pixels; keeps the player centered."""
         cx = self.player.rect.centerx - SCREEN_W // 2
         cy = self.player.rect.centery - SCREEN_H // 2
-        cx = max(0, min(cx, LEVEL_W * SPRITE_SIZE - SCREEN_W))
-        cy = max(0, min(cy, LEVEL_H * SPRITE_SIZE - SCREEN_H))
+        cx = max(0, min(cx, self.level_w * SPRITE_SIZE - SCREEN_W))
+        cy = max(0, min(cy, self.level_h * SPRITE_SIZE - SCREEN_H))
         return cx, cy
 
     def draw_playing(self):
@@ -437,18 +535,23 @@ class Game:
 
         # visible tile range only (the level scrolls past the player)
         ty0 = max(0, cam_y // SPRITE_SIZE)
-        ty1 = min(LEVEL_H - 1, (cam_y + SCREEN_H) // SPRITE_SIZE)
+        ty1 = min(self.level_h - 1, (cam_y + SCREEN_H) // SPRITE_SIZE)
         tx0 = max(0, cam_x // SPRITE_SIZE)
-        tx1 = min(LEVEL_W - 1, (cam_x + SCREEN_W) // SPRITE_SIZE)
+        tx1 = min(self.level_w - 1, (cam_x + SCREEN_W) // SPRITE_SIZE)
 
         # tiles + decorations
         for ty in range(ty0, ty1 + 1):
             for tx in range(tx0, tx1 + 1):
                 t = self.grid[ty][tx]
-                surf = tile_surface(self.bank, t, self.current_theme, frame)
-                screen.blit(surf, (tx * SPRITE_SIZE - cam_x, ty * SPRITE_SIZE - cam_y))
                 d = self.decor[ty][tx]
-                if d:
+                # themed sub-region ground material (meadow, swamp, bone
+                # yard, ...) tints the floor tiles inside the region
+                rmat = region_material(self.current_theme, d)
+                surf = tile_surface(self.bank, t, self.current_theme, frame,
+                                    tx, ty, region_mat=rmat)
+                screen.blit(surf, (tx * SPRITE_SIZE - cam_x, ty * SPRITE_SIZE - cam_y))
+                # region material markers are not sprite decorations
+                if d and d < REGION_DECOR_BASE:
                     dsurf = self.bank.decor.get((self.current_theme, d))
                     if dsurf is not None:
                         screen.blit(dsurf, (tx * SPRITE_SIZE - cam_x,
@@ -479,9 +582,9 @@ class Game:
                 screen.blit(self.bank.cage,
                             (cage["rect"].left - cam_x, cage["rect"].top - cam_y))
 
-        # exit portal appears once the win condition is met: a large,
-        # animated swirling gateway spanning the portal's tile footprint
-        if self.win_condition_met():
+        # exit portal (opened where the boss died) appears once the win
+        # condition is met: a large, animated swirling gateway
+        if self.exits and self.win_condition_met():
             self._draw_portals(screen, cam_x, cam_y)
 
         # pickups
@@ -489,13 +592,19 @@ class Game:
             pk.update(1 / 60)
             pk.draw(screen, self.bank, cam_x, cam_y)
 
-        # followers (family) then the hero on top
+        # followers (family) walk single-file behind the hero, then the hero.
+        # Members face the direction they are moving and their feet animate
+        # through the walk cycle while they step.
         for member in self.followers:
             pos = self.follower_positions.get(member)
             if pos is not None:
-                surf = self.bank.family[member]["down"]
+                d = self.follower_dirs.get(member, "down")
+                f = int(self.follower_anim.get(member, 0.0)) % 3
+                surf = self.bank.family[member]["frames"][(d, f)]
+                # frame 1/2 read as stride/bob: lift the stride frame 1px
+                lift = 1 if f == 1 else 0
                 screen.blit(surf, (int(pos.x) - surf.get_width() // 2 - cam_x,
-                                  int(pos.y) - surf.get_height() // 2 - cam_y))
+                                  int(pos.y) - surf.get_height() // 2 - lift - cam_y))
         self.player.draw(screen, self.bank, cam_x, cam_y)
 
         # walk-behind structures (2-5 tile tall trees/buildings/cliffs) are
@@ -503,13 +612,41 @@ class Game:
         # while overlapping a structure's trunk so it reads as occlusion.
         self._draw_tall_structures(screen, cam_x, cam_y, tx0, tx1, ty0, ty1)
 
+        self._draw_atmosphere()
         self.draw_hud()
+
+    def _draw_atmosphere(self):
+        """Layer a few slow, region-colored motes over the playfield."""
+        import math
+        import random
+        colors = {
+            "jungle": ((156, 206, 104), (234, 210, 118)),
+            "village": ((194, 166, 120), (232, 208, 160)),
+            "castle": ((126, 154, 196), (190, 202, 224)),
+            "volcano": ((255, 102, 38), (255, 196, 86)),
+            "city": ((116, 150, 172), (166, 178, 186)),
+        }[self.current_theme]
+        time = pygame.time.get_ticks() / 1000.0
+        for i in range(24):
+            rng = random.Random(i * 8191 + 71)
+            x0 = rng.randrange(SCREEN_W)
+            y0 = rng.randrange(SCREEN_H)
+            drift = 7 + rng.random() * 13
+            x = int((x0 + time * drift * (1 if i % 2 else -1)) % SCREEN_W)
+            y = int((y0 + time * (5 + i % 7)) % SCREEN_H)
+            col = colors[i % len(colors)]
+            pulse = 0.72 + 0.28 * math.sin(time * 2.4 + i)
+            color = tuple(int(channel * pulse) for channel in col)
+            if self.current_theme in ("volcano", "city"):
+                pygame.draw.line(self.screen, color, (x, y), (x - 2, y + 5), 2)
+            else:
+                pygame.draw.rect(self.screen, color, (x, y, 3, 3))
 
     def _draw_tall_structures(self, screen, cam_x, cam_y, tx0, tx1, ty0, ty1):
         """Blit tall walk-behind structures over the actors. A structure's
         base sits on its wall tile; its art extends upward (north) by the
-        encoded height, hiding anything walking past."""
-        from .config import SOLID_TILES
+        encoded height and sideways by the encoded width, hiding anything
+        walking past. The base tile itself stays solid and visible."""
         p = self.player.rect
         hidden = False
         for ty in range(ty0, ty1 + 1):
@@ -519,17 +656,23 @@ class Game:
                 if not hgt:
                     continue
                 kind = tall_type(d)
-                surf = self.bank.tall.get((kind, hgt))
+                wid = tall_width(d) or 1
+                surf = self.bank.tall.get((self.current_theme, kind, hgt, wid))
                 if surf is None:
                     continue
                 dx = tx * SPRITE_SIZE - cam_x
                 dy = ty * SPRITE_SIZE - cam_y  # base row top
                 # blit so the structure's bottom aligns with the base tile
+                # and it is centred on the base column
                 screen.blit(surf, (dx - (surf.get_width() - SPRITE_SIZE) // 2,
                                    dy - (surf.get_height() - SPRITE_SIZE)))
-                # hide the hero when he stands on/behind this column
-                if (not hidden and p.right > dx and p.left < dx + SPRITE_SIZE
-                        and p.bottom > dy - surf.get_height() and p.top < dy + SPRITE_SIZE):
+                # hide the hero when he stands on/behind this structure's
+                # footprint (its full width, not just the base column)
+                left = dx - (surf.get_width() - SPRITE_SIZE) // 2
+                if (not hidden and p.right > left
+                        and p.left < left + surf.get_width()
+                        and p.bottom > dy - surf.get_height()
+                        and p.top < dy + SPRITE_SIZE):
                     hidden = True
         # redraw the hero on top when NOT occluded
         if not hidden:
@@ -538,7 +681,8 @@ class Game:
     def _draw_portals(self, screen, cam_x, cam_y):
         """Draw the large, animated exit portal over its whole tile footprint.
         A swirling ring of light pulses and rotates; the hero can walk into it
-        once the win condition is met."""
+        once the win condition is met. The portal opened where the boss died
+        and only APPEARS after 2 family members have been rescued too."""
         import math as _math
         t = pygame.time.get_ticks() / 1000.0
         for rect in self.exits:
@@ -666,7 +810,8 @@ class Game:
         pygame.draw.rect(screen, (6, 12, 9), (0, SCREEN_H - 28, SCREEN_W, 28))
 
         # --- big title in the pixel font with a gold drop shadow ---
-        title = "MONKEY QUEST"
+        # (family-first title: the game is about rescuing the monkey family)
+        title = "MONKEY FAMILY RESCUE"
         # responsive px size: never wider than the screen
         px = max(4, min(9, (SCREEN_W - 80) // (len(title) * 6)))
         tw = text_width_px(title, px)
@@ -684,7 +829,7 @@ class Game:
                      spx, (235, 235, 220), shadow=(20, 26, 30))
 
         # --- hero sprite, big and proud, centered ---
-        hero_src = self.bank.monkey["right"]
+        hero_src = self.bank.monkey_standing["right"]
         hero_scale = max(3, min(6, round(SCREEN_W / 240)))
         hero = pygame.transform.smoothscale(
             hero_src, (hero_src.get_width() * hero_scale,
@@ -720,8 +865,8 @@ class Game:
     def draw_story(self):
         """Level intro: dark panel, big gold title, wrapped body text, prompt."""
         screen = self.screen
-        screen.fill((11, 15, 22))
         lvl = story.LEVELS[self.level_index]
+        self._draw_story_backdrop(lvl["theme"])
 
         # --- big gold title with a subtle shadow ---
         title_txt = lvl["name"].upper()
@@ -769,6 +914,67 @@ class Game:
         if (pygame.time.get_ticks() // 500) % 2 == 0:
             prompt = self.small_font.render("PRESS ENTER TO CONTINUE", True, (226, 182, 66))
             screen.blit(prompt, prompt.get_rect(center=(SCREEN_W // 2, SCREEN_H - 40)))
+
+    def _draw_story_backdrop(self, theme_name):
+        """Paint a location-specific horizon behind each chapter card."""
+        import random
+        from .config import THEMES
+
+        palette = THEMES[theme_name]
+        sky = palette["sky"]
+        ground = palette["wall"]
+        for y in range(0, SCREEN_H, 4):
+            mix = y / SCREEN_H
+            color = tuple(int(a + (b - a) * mix) for a, b in zip(sky, ground))
+            pygame.draw.rect(self.screen, color, (0, y, SCREEN_W, 4))
+
+        horizon = SCREEN_H * 2 // 3
+        dark = tuple(channel // 2 for channel in ground)
+        rng = random.Random(sum(ord(c) for c in theme_name) + 147)
+        if theme_name == "jungle":
+            for x in range(-30, SCREEN_W + 60, 76):
+                height = rng.randint(120, 260)
+                pygame.draw.rect(self.screen, (28, 44, 32),
+                                 (x + 25, horizon - height // 2, 28, height // 2))
+                pygame.draw.circle(self.screen, dark, (x + 40, horizon - height), 58)
+                pygame.draw.circle(self.screen, palette["floor2"], (x + 16, horizon - height + 14), 34)
+        elif theme_name == "village":
+            for x in range(-10, SCREEN_W + 80, 112):
+                width, height = 86, rng.randint(70, 130)
+                pygame.draw.rect(self.screen, palette["floor"], (x, horizon - height, width, height))
+                pygame.draw.polygon(self.screen, (116, 54, 46),
+                                    [(x - 10, horizon - height), (x + width // 2, horizon - height - 54),
+                                     (x + width + 10, horizon - height)])
+                pygame.draw.rect(self.screen, (42, 34, 34),
+                                 (x + width // 2 - 9, horizon - 36, 18, 36))
+        elif theme_name == "castle":
+            for x in range(-10, SCREEN_W + 90, 130):
+                width, height = 88, rng.randint(130, 220)
+                pygame.draw.rect(self.screen, dark, (x, horizon - height, width, height))
+                pygame.draw.rect(self.screen, palette["wall2"], (x + 16, horizon - height + 26, 12, 24))
+                for merlon in range(x, x + width, 28):
+                    pygame.draw.rect(self.screen, dark, (merlon, horizon - height - 18, 16, 22))
+        elif theme_name == "volcano":
+            for x in range(-50, SCREEN_W + 100, 190):
+                peak = horizon - rng.randint(150, 300)
+                pygame.draw.polygon(self.screen, dark,
+                                    [(x - 100, horizon), (x + 70, peak), (x + 230, horizon)])
+                pygame.draw.line(self.screen, (204, 74, 42), (x + 70, peak + 30),
+                                 (x + 90, horizon), 4)
+        else:
+            for x in range(0, SCREEN_W, 74):
+                width, height = rng.randint(48, 70), rng.randint(130, 280)
+                pygame.draw.rect(self.screen, dark, (x, horizon - height, width, height))
+                for wx in range(x + 9, x + width - 6, 15):
+                    for wy in range(horizon - height + 16, horizon - 18, 28):
+                        if rng.random() < 0.62:
+                            pygame.draw.rect(self.screen, (68, 142, 166), (wx, wy, 5, 8))
+
+        pygame.draw.rect(self.screen, palette["floor"], (0, horizon, SCREEN_W, SCREEN_H - horizon))
+        pygame.draw.line(self.screen, palette["floor2"], (0, horizon), (SCREEN_W, horizon), 5)
+        haze = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
+        haze.fill((palette["sky"][0], palette["sky"][1], palette["sky"][2], 38))
+        self.screen.blit(haze, (0, 0))
 
     def draw_endscreen(self, title, color, hint):
         self.screen.fill((11, 15, 22))
@@ -847,7 +1053,7 @@ class Game:
             screen.blit(surf, (mx - surf.get_width() // 2,
                                my - surf.get_height() // 2 - bounce))
         # the hero dances in the middle, biggest bounce
-        hero = self.bank.monkey["down"]
+        hero = self.bank.monkey_standing["down"]
         hb = int(abs(_math.sin(t * 7)) * 22)
         screen.blit(hero, (ring_cx - hero.get_width() // 2,
                            ring_cy - hero.get_height() // 2 - hb - 10))
@@ -959,7 +1165,7 @@ class Game:
             screen.blit(surf, (mx, home_y))
 
         # the hero leads the way, facing home
-        hero = self.bank.monkey["right"]
+        hero = self.bank.monkey_standing["right"]
         hprog = min(1.0, prog * 1.15)
         hx = int(start_x - 40 + (row_left - 120 - start_x + 40) * hprog)
         hb = int(abs(_math.sin(t * 7)) * 8) if hprog < 1.0 else 0

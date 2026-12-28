@@ -13,8 +13,9 @@ from .config import (
     BLACK, WHITE, CREAM, RED, RED_DARK, GOLD, GOLD_DARK, BLUE, BLUE_DARK,
     SKIN, FUR, FUR_DARK, FUR_LIGHT, GREEN, GREEN_DARK, GREY, GREY_LIGHT,
     PURPLE, ORANGE, LAVA, LAVA_DARK, CYAN, TILE, SCALE,
+    OUTLINE, BROWN, BROWN_DARK, BROWN_LIGHT, STONE, STONE_LIGHT,
+    LEAF_LIGHT, LEAF_DARK,
     HAZARD_TILES, LAVA as _LAVA_ID, FIRE as _FIRE_ID, SPIKES as _SPIKES_ID,
-    THORNS as _THORNS_ID, ICE as _ICE_ID,
 )
 
 
@@ -33,6 +34,15 @@ def surf_from_grid(grid, color_map, scale=SCALE):
 
 def hflip(surf):
     return pygame.transform.flip(surf, True, False)
+
+
+def _bob(surf):
+    """1px body-bob variant: the same pose shifted down by one on-screen
+    pixel, used as frame 2 of the walk cycle."""
+    out = pygame.Surface((surf.get_width(), surf.get_height() + 1),
+                         pygame.SRCALPHA)
+    out.blit(surf, (0, 1))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -123,119 +133,215 @@ def text_width_px(text, px):
 
 
 # ---------------------------------------------------------------------------
-# Monkey hero (and family) — quadruped, curly tail. Cleanly outlined 20x16
-# grids:  D outline  F fur  L light fur  S face/muzzle  E eye  N nose
-#           M muzzle shade  . transparent
+# Monkey hero (and family) — a macaque on all fours: broad peach muzzle and
+# brow with short cheek fur, small black beady eyes, and a tail that sweeps
+# up in a 1.5-coil spiral. 26x16 grids; 'D' doubles as the chunky outline
+# AND the beady eyes, so the family recolors never tint the pupils:
+#   D outline/beady eye   F fur   E fur shade   L light fur (brow/rump sheen)
+#   S peach macaque muzzle/belly   N nostrils                     . transparent
+# The tail coil is drawn on the left edge (rear, facing right) and on the
+# right edge in the back view, so both side views stay distinct.
 # ---------------------------------------------------------------------------
 
+# 1.5-coil spiral tail (left/rear edge, facing right): the stem arcs up from
+# the rump, then curls over the top-left and spirals clockwise with a cream
+# tuft 'S' capping the tip. Reference block only; the actual coils are
+# hand-drawn inline in each direction grid. Rows are read top-to-bottom.
+_TAIL_SPIRAL = (
+    ".....SS...",   # cream tip tuft
+    "..DDDDD...",
+    ".DFF...D..",   # stem arcs up from the rump
+    "DFF....D..",
+    "DFF....D..",
+    "DFF...DD..",   # curl: up the left, over the top
+    ".DFF.DD...",
+    "..DFFFD...",   # down the right, curving back left
+    "...DDD....",
+)
+
+# right-facing standing pose (facing right = +x): head on the right with the
+# peach muzzle forward, legs below, spiral tail rising off the left (rear).
 MONKEY_RIGHT = [
     "..........................",
-    "..........................",
-    "..................DDDD....",
-    ".................DFFFFD...",
-    "..DDDD..........DFEFEFFD..",
-    ".D...D..........DFFFFNFD..",
-    ".D.DDD..........DFFSSFFD..",
-    ".D.DDD...........DFFFFD...",
-    "..................DDDD....",
-    "......DDDDDDDDDDDD........",
-    "........DFFFFFFFFD........",
-    "........DDDDDDDDDD........",
-    ".........D..D..D.D........",
-    ".........D..D..D.D........",
-    "..........................",
+    ".........DDDDDD...........",
+    ".....SS..DFFFFLD..........",
+    "..DDDDD.DFFFFLSDSD........",
+    ".DFF...DFFFFFSSSD.........",
+    "DFF....DFFFFFFSD..........",
+    "DFF....DFFFFFFSD..........",
+    "DFF...DFFFFFFFD...........",
+    ".DFF.DFFFFFFFFD...........",
+    "..DFFDFFFFFFFFFFD.........",
+    "...DDFFFFFFFFFFFD.........",
+    "....DDFFFFFFFFFFD.........",
+    "...DDFFFFFFFFFFFDD........",
+    "...DFF.DFF.DFFF.DD........",
+    "...DD..DDD.DDD..DD........",
     "..........................",
 ]
 
+# front view: macaque face front-and-center — peach muzzle 'S', small beady
+# 'D' eyes and nostril dots 'N' — with the spiral tail peeking over the left
+# shoulder.
 MONKEY_DOWN = [
-    "..........................",
-    "............DDDD..........",
-    "...........DDFFDD.........",
-    "..........DDFFFFDD........",
-    "..DDDD....DEFFFEFD........",
-    ".D...D....DFFNFFFD........",
-    ".D.DDD....DDSSSFDD........",
-    ".D.DDD.....DDFFDD.........",
-    "............DDDD..........",
-    "......DDDDDDDDDDDD........",
-    "........DFFFFFFFFD........",
-    "........DDDDDDDDDD........",
-    ".........D..D..D.D........",
-    ".........D..D..D.D........",
-    "..........................",
+    "........DDDDDD............",
+    "..DD...DFFFFLD............",
+    ".DFFD.DFFFFSSD............",
+    "DFF..DFFFFSSSD............",
+    "DFF...DFFDSSDFSD..........",
+    "DFF...DFFNSDNFD...........",
+    "DFF...DFFFFSSSD...........",
+    ".DFF..DFFFFFFFD...........",
+    "..DFFDFFFFFFFFD...........",
+    "...DDFFFFFFFFFFD..........",
+    "....DFFFFFFFFFFFFD........",
+    "...DFFFFFFFFFFFFFFD.......",
+    "...DFFDFFFFFFFFDFFD.......",
+    "...DFF.DFFFFDFF..FFD......",
+    "...DD..DDD..DD...DD.......",
     "..........................",
 ]
 
+# back view: short-furred head (no face) with an 'L' sheen band, plus the
+# spiral tail on the right edge: it arcs up from the rump and coils in a
+# 1.5-turn spiral (up-left-down-right-back-left), cream tuft 'S' on the tip.
 MONKEY_UP = [
     "..........................",
-    "............DDDD..........",
-    "...........DDFFDD.........",
-    "..........DDFFFFDD........",
-    "..DDDD....DFFFFFFD........",
-    ".D...D....DFFFFFFD........",
-    ".D.DDD....DDFFFFDD........",
-    ".D.DDD.....DDFFDD.........",
-    "............DDDD..........",
-    "......DDDDDDDDDDDD........",
-    "........DFFFFFFFFD........",
-    "........DDDDDDDDDD........",
-    ".........D..D..D.D........",
-    ".........D..D..D.D........",
+    "........DDDDDD............",
+    ".....DD.DFFFFFFD..........",
+    "....DFF.DFFFFELD..........",
+    "....DFF.DFFFFFFD...SS.....",
+    "....DFF.DFFFFFFD..DDDDD...",
+    "....DFF.DFFFFFFD.DFF...D..",
+    "....DFF.DFFFFFFD.DFF...D..",
+    "....DFF.DFFFFFFD.DFF..DD..",
+    "....DFF..DFFFFFD..DFFFD...",
+    ".....DD.DFFFFFD....DDD....",
+    ".....DFFFFFFFFFD..........",
+    ".....DFFFFFFFFFD..........",
+    ".....DFFFFFFFFFFD.........",
+    ".....DFF.DFFFFDFFD........",
+    ".....DD..DDD..DD..DD......",
+]
+
+# mid-stride variants (frame 1 of the walk cycle): legs scissor.
+MONKEY_RIGHT_WALK = [
     "..........................",
+    ".........DDDDDD...........",
+    ".....SS..DFFFFLD..........",
+    "..DDDDD.DFFFFLSDSD........",
+    ".DFF...DFFFFFSSSD.........",
+    "DFF....DFFFFFFSD..........",
+    "DFF....DFFFFFFSD..........",
+    "DFF...DFFFFFFFD...........",
+    ".DFF.DFFFFFFFFD...........",
+    "..DFFDFFFFFFFFFFD.........",
+    "...DDFFFFFFFFFFFD.........",
+    "....DDFFFFFFFFFFD.........",
+    "...DDFFFFFFFFFFFDD........",
+    "...DFF.DFF.DFFFFD.........",
+    "...DD..DDDDD.DDDDD........",
     "..........................",
 ]
 
-# standing poacher (biped) used for enemies, recolored per theme
+MONKEY_DOWN_WALK = [
+    "........DDDDDD............",
+    "..DD...DFFFFLD............",
+    ".DFFD.DFFFFSSD............",
+    "DFF..DFFFFSSSD............",
+    "DFF...DFFDSSDFSD..........",
+    "DFF...DFFNSDNFD...........",
+    "DFF...DFFFFSSSD...........",
+    ".DFF..DFFFFFFFD...........",
+    "..DFFDFFFFFFFFD...........",
+    "...DDFFFFFFFFFFD..........",
+    "....DFFFFFFFFFFFFD........",
+    "...DFFFFFFFFFFFFFFD.......",
+    "...DFFDFFFFFFFFDFFD.......",
+    "...DFF.DFFFFDFF...FFD.....",
+    "...DD..DDD..DD....DD......",
+    "..........................",
+]
+
+# grid-shape self-check: the tail block is 10 wide and 9 tall, and every
+# direction grid is 16 rows of exactly 26 chars (surf_from_grid trusts rows).
+assert all(len(r) == 10 for r in _TAIL_SPIRAL)
+assert len(_TAIL_SPIRAL) == 9
+for _g in (MONKEY_RIGHT, MONKEY_DOWN, MONKEY_UP,
+           MONKEY_RIGHT_WALK, MONKEY_DOWN_WALK):
+    assert len(_g) == 16 and all(len(r) == 26 for r in _g), _g[0]
+
+# standing poacher (biped) used for enemies, recolored per theme.
+# EarthBound-goon design: wild spiky hair, oversized black sunglasses with
+# a glass glint, bulbous pot-belly, toothy grin, heavy boots. The body is
+# shaded with three skin/vest tones so it reads round rather than flat:
+#   K hair/outline  S skin   H lit skin (cheeks/forehead)  B sunglasses
+#   G glass glint   W teeth  C vest  O shirt (lit sleeves)  D vest shade
+#   Z boots         A weapon overlay    . transparent
 POACHER_DOWN = [
-    "...KKKKKK...",
-    "..KKKKKKKK..",
-    ".KKSSSSSSKK.",
-    ".KKSBSBSBKK.",
-    "..SSSSSSSS..",
-    "...SSSSSS...",
-    "..CCCCCCCC..",
+    "..K.K..K.K..",
+    ".KKKKKKKKKK.",
+    ".KKKKKKKKKK.",
+    ".KSSSSSSSSK.",
+    ".KBGBBBBGBK.",
+    ".KBWBBBBWBK.",
+    "..SHHHHHHS..",
+    "..SWWWWWWS..",
     ".CCCCCCCCCC.",
-    ".CC.CCCC.CC.",
-    "CC..CCCC..CC",
-    "....KK.KK...",
-    "....BB.BB...",
+    "CCCCDDDDCCCC",
+    "CCC.CCCC.CCC",
+    "OO..CCCC..OO",
+    "....DDDD....",
+    "...ZZ..ZZ...",
+    "...ZZ..ZZ...",
+    "..ZZZ..ZZZ..",
 ]
 POACHER_UP = [
-    "...KKKKKK...",
-    "..KKKKKKKK..",
+    "..K.K..K.K..",
     ".KKKKKKKKKK.",
     ".KKKKKKKKKK.",
-    "..KKKKKKKK..",
-    "...KKKKKK...",
-    "..CCCCCCCC..",
+    ".KKKKKKKKKK.",
+    ".KKSSSSSSKK.",
+    "..SHHHHHHS..",
+    "..SHHHHHHS..",
+    "..SSSSSSSS..",
     ".CCCCCCCCCC.",
-    ".CC.CCCC.CC.",
-    "CC..CCCC..CC",
-    "....KK.KK...",
-    "....BB.BB...",
+    "CCCCCCCCCCCC",
+    "CCC.DDDD.CCC",
+    "OO..CCCC..OO",
+    "....DDDD....",
+    "...ZZ..ZZ...",
+    "...ZZ..ZZ...",
+    "..ZZZ..ZZZ..",
 ]
 POACHER_RIGHT = [
-    "....KKKKKK..",
-    "...KKKKKKKK.",
-    "....KSSSSKK.",
-    "....KSSBSBK.",
-    ".....SSSSSS.",
-    "....SSSSSS..",
-    "...CCCCCCC..",
-    "..CCCCCCCCC.",
-    "....CCCCC.C.",
-    "....CC.CC...",
-    "....KK.KK...",
-    "....BB.BB...",
+    "...K.K..K...",
+    "..KKKKKKKK..",
+    "..KKKKKKKKK.",
+    "..KKSSSSSSK.",
+    "..KKBBGGBBK.",
+    "...SSBBBBBBK",
+    "....SHHHSS..",
+    "....SWWWWSS.",
+    "...CCCCCCCC.",
+    "..CCCCDDDDCC",
+    "..CCC.CC.CC.",
+    "..OO.CC..CC.",
+    "....DDDD....",
+    "...ZZ..ZZ...",
+    "...ZZ..ZZ...",
+    "..ZZZ..ZZZ..",
 ]
 
 # Weapon accessory overlays drawn on top of the poacher sprites:
 #   0 = machete (melee poachers): bright grey blade held at the side
 #   1 = rifle (ranged poachers): long dark barrel extending across the sprite
 #   2 = greatsword (boss): oversized dark blade — melee half of the boss
-MACHETE_ACCENT = (205, 205, 215)
-RIFLE_ACCENT = (60, 52, 46)
-SWORD_ACCENT = (150, 155, 175)
+MACHETE_ACCENT = (210, 210, 222)
+RIFLE_ACCENT = (66, 56, 48)
+SWORD_ACCENT = (158, 162, 184)
+GOLD_TRIM = GOLD
+HAND_TONE = SKIN
 
 # machete overlays for DOWN / UP (blade juts to the right of the body)
 MACHETE_DOWN = [
@@ -245,10 +351,14 @@ MACHETE_DOWN = [
     "............",
     "............",
     "............",
-    "..........AA",
-    "..........AA",
-    "..........AA",
-    "..........AA",
+    "...........A",
+    "...........A",
+    "..........HA",
+    "...........A",
+    "............",
+    "............",
+    "............",
+    "............",
     "............",
     "............",
 ]
@@ -259,41 +369,55 @@ MACHETE_UP = [
     "............",
     "............",
     "............",
-    "..........AA",
-    "..........AA",
-    "..........AA",
-    "..........AA",
+    "...........A",
+    "...........A",
+    "..........HA",
+    "...........A",
+    "............",
+    "............",
+    "............",
+    "............",
     "............",
     "............",
 ]
-# machete overlays for RIGHT / LEFT (blade extends in front of the hero)
+# machete overlays for RIGHT / LEFT (blade held out in front). These grids
+# are full-body silhouettes; the poacher grid is drawn first and only the
+# 'A' weapon cells are overlaid on top of it.
 MACHETE_RIGHT = [
-    "....KKKKKK..",
-    "...KKKKKKKK.",
-    "....KSSSSKK.",
-    "....KSSBSBK.",
-    ".....SSSSSS.",
-    "....SSSSSS..",
-    "...CCCCCCC..",
-    "AA.CCCCCCC.A",
-    "AA.CCCCC..A.",
-    "....CC.CC...",
-    "....KK.KK...",
-    "....BB.BB...",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    ".........CC.",
+    ".........CC.",
+    ".........CC.",
+    "............",
+    "............",
 ]
 MACHETE_LEFT = [
-    "..KKKKKK....",
-    ".KKKKKKKK...",
-    ".KKSSSSKK...",
-    ".KKBKSSSS...",
-    "SSSSSS.......",
-    "..SSSSSS.....",
-    "..CCCCCCC...",
-    "A.CCCCCCC.AA",
-    ".A.CCCCC..A.",
-    "...CC.CC....",
-    "...KK.KK....",
-    "...BB.BB....",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    ".CC.........",
+    ".CC.........",
+    ".CC.........",
+    "............",
+    "............",
 ]
 # rifle overlays: long barrel reaching across the sprite
 RIFLE_DOWN = [
@@ -305,8 +429,12 @@ RIFLE_DOWN = [
     "............",
     "..........AA",
     "..........AA",
+    ".........HAA",
     "..........AA",
-    "..........AA",
+    "............",
+    "............",
+    "............",
+    "............",
     "............",
     "............",
 ]
@@ -319,92 +447,158 @@ RIFLE_UP = [
     "............",
     "..........AA",
     "..........AA",
+    ".........HAA",
     "..........AA",
-    "..........AA",
+    "............",
+    "............",
+    "............",
+    "............",
     "............",
     "............",
 ]
 RIFLE_RIGHT = [
-    "....KKKKKK..",
-    "...KKKKKKKK.",
-    "....KSSSSKK.",
-    "....KSSBSBK.",
-    ".....SSSSSS.",
-    "....SSSSSS..",
-    "...CCCCCCC..",
-    "AA.CCCCCCC.A",
-    "AA.CCCCC..A.",
-    "....CC.CC...",
-    "....KK.KK...",
-    "....BB.BB...",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "..........AA",
+    ".........CC.",
+    ".........CC.",
+    ".........CC.",
+    "............",
+    "............",
 ]
 RIFLE_LEFT = [
-    "..KKKKKK....",
-    ".KKKKKKKK...",
-    ".KKSSSSKK...",
-    ".KKBKSSSS...",
-    "SSSSSS.......",
-    "..SSSSSS.....",
-    "..CCCCCCC...",
-    "A.CCCCCCC.AA",
-    ".A.CCCCC..A.",
-    "...CC.CC....",
-    "...KK.KK....",
-    "...BB.BB....",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "AA..........",
+    ".CC.........",
+    ".CC.........",
+    ".CC.........",
+    "............",
+    "............",
 ]
 
-# boss: larger biped with hat, greatsword in one hand and a rifle in the other
-# K hat, S skin, R red coat, A greatsword blade, W rifle
+# boss: a comically enormous poacher — tall top hat with a gold band,
+# shades with a glass glint, crimson greatcoat with gold buttons and a
+# cream shirtfront, heavy boots. Palette chars:
+#   K hat/hair  S skin  H lit skin  B shades  G glint  W teeth
+#   R coat  E coat shade  G gold buttons (same char as glint is fine —
+#     both read as bright accents)  O cream shirt  Z boots  A blade
 BOSS_DOWN = [
-    "......KKKK.....",
-    ".....KKKKKK....",
-    "....KKKKKKKK...",
-    "...KKSSSSSSKK..",
-    "....SSSSSSSS...",
-    ".....SSSSSS....",
-    "...RRRRRRRRRR..",
-    "..RRRRRRRRRRRR.",
-    ".A.RRRRRRRRRR.W",
-    "A.RRRRRRRRRR.WW",
-    ".A..RRRRRRR..WW",
-    ".A...KK.KK..WW.",
-    "....KK.KK......",
+    "....KKKKKKKK....",
+    "...KKKKKKKKKK...",
+    "...KGGGGGGGGK...",
+    "..KKKKKKKKKKKK..",
+    "...SHHHHHHHHS...",
+    "...KBGBBBBGBK...",
+    "...KBWBBBBWBK...",
+    "...KBBBBBBBBK...",
+    "....SHHWWHHHS...",
+    "....SSWWWWSS....",
+    "..RRRROOOORRRR..",
+    ".RRRRRROGRRRRRR.",
+    ".RRRRRROGRRRRRR.",
+    ".RRRRRRROGRRRRR.",
+    "..RREERRRRRRRR..",
+    "...SS.ZZZZ.SS...",
+    "...ZZ..ZZ..ZZ...",
+    "..ZZZ..ZZ..ZZZ..",
 ]
 BOSS_UP = [
-    "......KKKK.....",
-    ".....KKKKKK....",
-    "....KKKKKKKK...",
-    "...KKKKKKKKKK..",
-    "...KKKKKKKKKK..",
-    "....KKKKKKKK...",
-    ".....KKKKKK....",
-    "...RRRRRRRRRR..",
-    "..RRRRRRRRRRRR.",
-    ".A.RRRRRRRRRR.W",
-    "A.RRRRRRRRRR.WW",
-    ".A..RRRRRRR..WW",
-    "....KK..KK..WW.",
-    "....KK.KK......",
+    "....KKKKKKKK....",
+    "...KKKKKKKKKK...",
+    "...KGGGGGGGGK...",
+    "..KKKKKKKKKKKK..",
+    "...KKKKKKKKKK...",
+    "...KSSSSSSSSK...",
+    "....SHHHHHHS....",
+    "....SHHHHHHS....",
+    "....SSSSSSSS....",
+    "....SSSSSSSS....",
+    "..RRRRRRRRRRRR..",
+    ".RRRRRRRRGRRRRR.",
+    ".RRRRRRRRGRRRRR.",
+    ".RRRRRRRRGRRRRR.",
+    "..RREERRRRRRRR..",
+    "...SS.ZZZZ.SS...",
+    "...ZZ..ZZ..ZZ...",
+    "..ZZZ..ZZ..ZZZ..",
 ]
 BOSS_RIGHT = [
-    ".......KKKK....",
-    "......KKKKKK...",
-    ".....KKKKKKKK..",
-    ".....KKSSSSKK..",
-    "......SSSSSS...",
-    ".....SSSSSS....",
-    "....RRRRRRRR...",
-    "...RRRRRRRRRR..",
-    "....RRRRRRRR.AW",
-    "...RRRRRRR..AWW",
-    "....RRRRRR...WW",
-    "....KK..KK..WW.",
-    "....KK.KK......",
+    ".....KKKKKKKK...",
+    "....KKKKKKKKKK..",
+    "....KGGGGGGGGK..",
+    "...KKKKKKKKKKKK.",
+    "....SHHHHHHHHK..",
+    "....KBBBBGBBKK..",
+    "....SBBBBBBBKK..",
+    ".....SHHHSSSS...",
+    ".....SWWWWHHS...",
+    "......SWWSSS....",
+    "....RRRROOOOR...",
+    "...RRRRRROGRRR..",
+    "...RRRRRROGRRR..",
+    "...RRRRRRRGRRR..",
+    "....RREERRRRR...",
+    "....SS.ZZZZ.SS..",
+    "....ZZ..ZZ..ZZ..",
+    "...ZZZ..ZZ.ZZZ..",
 ]
 
 # family member accessory overlays drawn on top of the monkey design
 RIBBON_DOWN = ["R..............."]
 CURL_RIGHT = ["..........RR......"]
+
+
+def apply_accessories(frames, member):
+    """Tint family accessories: a red bow on the mother, a blue cap band on
+    the father, ribbons on the kids. Blits are pixel-aligned to the sprite's
+    own character grid scale."""
+    for surf in frames.values():
+        cw = surf.get_width() // 26
+        ch = surf.get_height() // 16
+        if member == "mother":       # pink bow on top of the head
+            bow = pygame.Surface((cw * 4, ch * 2), pygame.SRCALPHA)
+            pygame.draw.rect(bow, (232, 96, 140), (0, 0, cw, ch * 2))
+            pygame.draw.rect(bow, (232, 96, 140), (cw * 3, 0, cw, ch * 2))
+            pygame.draw.rect(bow, (255, 160, 190), (cw, 0, cw * 2, ch))
+            pygame.draw.rect(bow, (180, 60, 100), (cw, ch, cw * 2, ch))
+            surf.blit(bow, (9 * cw, 0))
+        elif member == "father":     # blue cap band across the brow
+            band = pygame.Surface((cw * 5, ch), pygame.SRCALPHA)
+            pygame.draw.rect(band, (58, 78, 148), (0, 0, cw * 5, ch))
+            pygame.draw.rect(band, (96, 122, 196), (0, 0, cw * 5, max(1, ch // 2)))
+            surf.blit(band, (10 * cw, 3 * ch))
+        elif member == "sister":     # red ribbon
+            ribbon = pygame.Surface((cw * 3, ch * 2), pygame.SRCALPHA)
+            pygame.draw.rect(ribbon, RED, (0, 0, cw, ch * 2))
+            pygame.draw.rect(ribbon, RED, (cw * 2, 0, cw, ch * 2))
+            pygame.draw.rect(ribbon, (226, 92, 84), (cw, 0, cw, ch))
+            surf.blit(ribbon, (11 * cw, 0))
+        elif member == "brother":    # tiny green cap
+            cap = pygame.Surface((cw * 4, ch * 2), pygame.SRCALPHA)
+            pygame.draw.rect(cap, GREEN_DARK, (0, ch, cw * 4, ch))
+            pygame.draw.rect(cap, (92, 138, 84), (cw, 0, cw * 2, ch))
+            surf.blit(cap, (10 * cw, 1 * ch))
+        elif member == "baby":       # orange pacifier clip dot
+            pac = pygame.Surface((cw, ch), pygame.SRCALPHA)
+            pygame.draw.rect(pac, ORANGE, (0, 0, cw, ch))
+            surf.blit(pac, (14 * cw, 4 * ch))
 
 # the family's home: a round yurt with a door, drawn for the ending cutscene
 YURT_GRID = [
@@ -420,18 +614,18 @@ YURT_GRID = [
     "KWW..WDDDDDDW..WWWWK",
     "KWW..WDDKKDDW..WWWWK",
     "KWW..WDDKKDDW..WWWWK",
-    "KWWWWWWWWWWWWWWWWWWWK",
-    "KWWWWWWWWWWWWWWWWWWWK",
+    "KWWWWWWWWWWWWWWWWWWK",
+    "KWWWWWWWWWWWWWWWWWWK",
 ]
 
 # coconut projectile (thrown by the hero, GBA-Zelda style combat)
 COCONUT_GRID = [
     "...KKKK...",
     "..KLLLLK..",
-    ".KLDDLLK.",
-    ".KLDLDDK.",
-    ".KLDLDDK.",
-    ".KLDDLLK.",
+    ".KLDDLLK..",
+    ".KLDLDDK..",
+    ".KLDLDDK..",
+    ".KLDDLLK..",
     "..KLLLLK..",
     "...KKKK...",
 ]
@@ -516,92 +710,89 @@ SPARKLE_GRID = [
 ]
 
 # --- decoration grids (16x16 unless noted) ---
+# Every grid uses one palette vocabulary so props across themes stay
+# cohesive: G/g dark & light foliage, T/t dark & light timber, R/r red,
+# Y/y gold, W white/cream, B/blue, K near-black outline, S grey/stone,
+# O orange, P purple, plus '.' transparent.
 TREE_GRID = [
-    "....GGGGGG....",
-    "..GGLLLLLLGG..",
-    ".GLLLLLLLLLLG.",
-    ".GLLLWWLLLLLG.",
-    ".GLLWWWWWWLLG.",
-    ".GLLLLLLLLLLG.",
-    "..GGLLLLLLGG..",
-    "...GGGGGGGG...",
-    "....TTTTTT....",
-    "....TTTTTT....",
-    "....TDDDDT....",
-    "....TTTTTT....",
-    ".....TTTT.....",
-    ".....TTTT.....",
+    "....KKKKKK....",
+    "..KKGGGGGGKK..",
+    ".KGGgGGGGGGgK.",
+    ".KGgGGGGGgGGK.",
+    ".KGGGgGGGGGGK.",
+    ".KGgGGGGGGgGK.",
+    "..KKGGGGGGKK..",
+    "....KKKKKK....",
+    "....KtTtK.....",
+    "....KtTtK.....",
+    "....KTDtK.....",
+    "....KtTtK.....",
+    "...KttTtK.....",
+    "...KttttK.....",
 ]
 FLOWER_GRID = [
     "................",
-    "...R......R.....",
-    "..RYR....RYR....",
-    "...R......R.....",
+    "...R......Y.....",
+    "..RyR....YrY....",
+    "...R......Y.....",
     "................",
-    "....G.....G.....",
-    "....G.....G.....",
+    "...g....g....g..",
+    "...g....g....g..",
     "................",
 ]
 MUSHROOM_GRID = [
     "................",
-    "...RRRRRR.......",
-    "..RRWRRWRR......",
-    "..RRRRRRRR......",
-    "....WWWW........",
-    "....WWWW........",
-    "................",
-    "................",
+    "....KKKKK.......",
+    "...KRRrRRRK.....",
+    "..KRrRRrRRrK....",
+    "..KRRRRRRRRK....",
+    "....KwwwwK......",
+    ".....KwwK.......",
+    "......KK........",
 ]
 LILY_GRID = [
-
-    ".................",
-    "...GG............",
-    "..GGGG.....G.....",
-    "..GGGG....GGG....",
-    "...GG.....GPG....",
-    "..........GGG....",
-    ".................",
-    ".................",
-
+    "................",
+    "...GG...........",
+    "..GGGG.....g....",
+    "..GGGG....gGg...",
+    "...GG.....gPgg..",
+    "..........gGg...",
+    "................",
+    "................",
 ]
 VINE_GRID = [
-
-    "VV..VV..VV..VV.",
-    ".VV..VV..VV..V.",
-    "VV..VV..VV..VV.",
-    "..VV..VV..VV..V",
-    "VV..VV..VV..VV.",
-    ".VV..VV..VV..V.",
-    "VV..VV..VV..VV.",
-    "..VV..VV..VV..V",
-
+    "GG..GG..GG..GG..",
+    "gG..gG..gG..gG..",
+    "GG..GG..GG..GG..",
+    "..GG..GG..GG..G.",
+    "GG..GG..GG..GG..",
+    "gG..gG..gG..gG..",
+    "GG..GG..GG..GG..",
+    "..GG..GG..GG..G.",
 ]
 HOUSE_GRID = [
-
-    "....RRRRRRRR....",
-    "..RRRRRRRRRRRR..",
+    ".....RRRRRR.....",
+    "...RRRRRRRRRR...",
+    "..RRrRRRRRRrRR..",
     ".RRRRRRRRRRRRRR.",
-    ".WWWWWWWWWWWWWW.",
-    ".WWBBBWWBBBWWW..",
-    ".WWBBBWWBBBWWW..",
-    ".WWWWWWWWWWWWWW.",
-    ".WWWWWWDDWWWWWW.",
-    ".WWWWWWDDWWWWWW.",
-    ".WWWWWWDDWWWWWW.",
-    ".WWWWWWWWWWWWWW.",
-
+    ".KWWWWWWWWWWWWK.",
+    ".KWBbBWWBbBWWK..",
+    ".KWBbBWWBbBWWK..",
+    ".KWWWWWWWWWWWWK.",
+    ".KWWWWKDDKWWWWK.",
+    ".KWWWWKDDKWWWWK.",
+    ".KWWWWKDDKWWWWK.",
+    ".KKKKKKKKKKKKKK.",
 ]
 WELL_GRID = [
-
     "....KKKK........",
     "..KK....KK......",
     ".K..WW..K.......",
-    ".K.WWWW.K.......",
+    ".K.WBBW.K.......",
     ".K..WW..K.......",
     "..KKKKKK........",
     "................",
     "................",
-
 ]
 SCARECROW_GRID = [
     "................",
@@ -615,78 +806,70 @@ SCARECROW_GRID = [
     "................",
 ]
 CROP_GRID = [
-
     "................",
-    ".G..G..G..G.....",
-    ".GG.GG.GG.GG....",
-    ".YYYYYYYYYYYY...",
-    ".DDDDDDDDDDDD...",
-    "................",
+    ".g..g..g..g.....",
+    ".Gg.Gg.Gg.Gg....",
+    ".YyYYYYYYYYYy...",
+    ".tttttttttttt...",
     "................",
     "................",
-
+    "................",
 ]
 FENCE_GRID = [
-
-    "K...K...K...K....",
-    "K...K...K...K....",
-    "KKKKKKKKKKKKKK...",
-    "K...K...K...K....",
-    "K...K...K...K....",
-    "KKKKKKKKKKKKKK...",
-    ".................",
-    ".................",
-
+    "t...t...t...t...",
+    "t...t...t...t...",
+    "ttttttttttttt...",
+    "T...T...T...T...",
+    "T...T...T...T...",
+    "ttttttttttttt...",
+    "................",
+    "................",
 ]
 FLOWERS_ROW_GRID = [
-
     "................",
     ".R..Y..R..Y.....",
-    ".G..G..G..G.....",
+    ".g..g..g..g.....",
     "................",
     "................",
     "................",
     "................",
     "................",
-
 ]
 PILLAR_GRID = [
-    ".GGGGGGGG.",
-    "..GGGGGG..",
-    "...GGGG...",
-    "...GGGG...",
-    "...GGGG...",
-    "...GGGG...",
-    "..GGGGGG..",
-    ".GGGGGGGG.",
+    ".KSSSSSSSK.",
+    "..SSsSSsS..",
+    "...SSSSS...",
+    "...SsSSs...",
+    "...SSSSS...",
+    "...SSsSS...",
+    "..SSsSSSS..",
+    ".KSSSSSSSK.",
 ]
 BARREL_GRID = [
-
     "..KKKKKK........",
     ".KTTTTTTK.......",
     ".KTTLLTTK.......",
     ".KTTTTTTK.......",
-    ".KTTLLTTK.......",
+    ".KYLLLTKY.......",
     ".KTTTTTTK.......",
     "..KKKKKK........",
     "................",
-
 ]
 RUG_GRID = [
-    "PPPPPPPPPPPP",
-    "PPPPPPPPPPPP",
-    "PPPPPPPPPPPP",
-    "PPPPPPPPPPPP",
-    "PPPPPPPPPPPP",
-    "PPPPPPPPPPPP",
+    "KKKKKKKKKKKKKKKK",
+    "KPPpPPpPPpPPpPPK",
+    "KPYYpPPpPPpPPYYK",
+    "KPPpPPpPPpPPpPPK",
+    "KPPpPPpPPpPPpPPK",
+    "KKKKKKKKKKKKKKKK",
 ]
 ARMOR_GRID = [
     "...KKKK...",
-    "..KSSSSK..",
-    "..KSSSSK..",
+    "..KSSsSK..",
+    "..KsSSsK..",
     "...KKKK...",
     "..KKKKKK..",
-    ".KKKKKKKK.",
+    ".KKsKKsKK.",
     "..KKKKKK..",
     "...KKKK...",
 ]
@@ -695,42 +878,40 @@ TORCH_GRID = [
     "......OO........",
     ".....OYYO.......",
     "......OO........",
-    "......TT........",
-    "......TT........",
-    "......TT........",
+    "......Tt........",
+    "......Tt........",
+    "......Tt........",
     "................",
 ]
 ROCK_GRID = [
     "................",
-    "...RRRRRR.......",
-    "..RRLLLLRR......",
-    ".RRLDLLLDRR.....",
-    ".RRRRRRRRRR.....",
-    "..RRRRRRRR......",
+    "...SSSSSS.......",
+    "..SSssssSS......",
+    ".SSsSsssDSSS....",
+    ".SSSSSSSSSSS....",
+    "..SSSSSSSSS.....",
     "................",
     "................",
 ]
 CRATER_GRID = [
     "....KKKK....",
     "..KKOOOOKK..",
-    ".KOOOOOOOOK.",
-    ".KOOlllOOOK.",
-    ".KOlllllOOK.",
-    ".KOOOOOOOOK.",
+    ".KOOooOOOOK.",
+    ".KOoyyloOOK.",
+    ".KOoyllyOOK.",
+    ".KOOoooOOOK.",
     "..KKOOOOKK..",
     "....KKKK....",
 ]
 LAVA_FLOW_GRID = [
-
-    ".................",
-    ".OO........OO....",
-    "OOOO......OOOO...",
-    ".OO........OO....",
-    ".................",
-    "...OO....OO......",
-    "..OOOO..OOOO.....",
-    "...OO....OO......",
-
+    "................",
+    ".OO........OO...",
+    "OoOy......OoOy..",
+    ".OO........OO...",
+    "................",
+    "...OO....OO.....",
+    "..OoOO..OoOO....",
+    "...OO....OO.....",
 ]
 STEAM_GRID = [
     "......WW........",
@@ -745,10 +926,10 @@ STEAM_GRID = [
 OBSIDIAN_GRID = [
     "................",
     "...KK...........",
-    "..KKKK..........",
-    "..KKKK..........",
-    "...KK...........",
-    "................",
+    "..KKKK..K.......",
+    "..KKKK.KKK......",
+    "...KK..KKKK.....",
+    ".......KK.......",
     "................",
     "................",
 ]
@@ -757,26 +938,26 @@ BONE_GRID = [
     "..W....W........",
     ".WWW..WWW.......",
     "..W....W........",
-    "................",
-    "................",
+    ".....W..........",
+    "....WWWW........",
     "................",
     "................",
 ]
 LAMP_GRID = [
-    "......YY........",
-    ".....YYYY.......",
-    "......YY........",
+    "......KK........",
+    ".....KYYK.......",
+    ".....KYyK.......",
     "......KK........",
     "......KK........",
     "......KK........",
     "......KK........",
-    "................",
+    "....KKKKKK......",
 ]
 SKYSCRAPER_GRID = [
     "..KKKKKKKKKKKK..",
     "..KWWKKWWKKWWK..",
     "..KKKKKKKKKKKK..",
-    "..KWWKKWWKKWWK..",
+    "..KWWKKyyKKWWK..",
     "..KKKKKKKKKKKK..",
     "..KWWKKWWKKWWK..",
     "..KKKKKKKKKKKK..",
@@ -788,28 +969,28 @@ SKYSCRAPER_GRID = [
 VAN_GRID = [
     "................",
     "..BBBBBBBBB.....",
-    ".BBBBBBBBBBB....",
-    ".BBWWBBWWBBB....",
+    ".BBWWBBBWWBB....",
+    ".BBbBBBBbBBB....",
     ".BBBBBBBBBBB....",
     "..KK......KK....",
-    "................",
+    "..KK......KK....",
     "................",
 ]
 MANHOLE_GRID = [
     "................",
     "....KKKKKK......",
-    "...KKKKKKKK.....",
-    "...KKKKKKKK.....",
+    "...KSSSSSSK.....",
+    "...KSsSSsSK.....",
+    "...KSsSSsSK.....",
     "....KKKKKK......",
-    "................",
     "................",
     "................",
 ]
 GREEN_PATCH_GRID = [
     "................",
-    "..GG....GG......",
-    ".GGGG..GGGG.....",
-    "..GG....GG......",
+    "..gG....gG......",
+    ".gGGG..gGGG.....",
+    "..gG....gG......",
     "................",
     "................",
     "................",
@@ -817,11 +998,11 @@ GREEN_PATCH_GRID = [
 ]
 DUMPSTER_GRID = [
     "................",
-    ".GGGGGGGG.......",
-    ".GGGGGGGG.......",
     ".KKKKKKKK.......",
-    ".K......K.......",
-    ".K......K.......",
+    ".KGGgGGgK.......",
+    ".KKKKKKKK.......",
+    ".KGgGGgGK.......",
+    ".KGGgGGgK.......",
     ".KKKKKKKK.......",
     "................",
 ]
@@ -860,7 +1041,7 @@ FROG_GRID = [
 CHICKEN_GRID = [
     "...WW...",
     "..WWWW..",
-    ".WWBW WW",
+    ".WWBWWW.",
     ".WWWWWO.",
     "..WWWW..",
     "...WW...",
@@ -954,21 +1135,39 @@ class SpriteBank:
 
     def __init__(self):
         s = SCALE
-        # monkey sprites render at HALF the pixel count of the old design:
-        # the monkey grid is ~26 px wide, so use half the old character scale
-        s2 = max(1, round(0.75 * TILE * SCALE / 16))
+        # monkey sprites: 26x16 macaque grid at 3px/char = 78x48, keeping the 48px
+        # sprite height the rest of the game assumes while the new
+        # quadruped silhouette gets the full width.
+        s2 = max(1, round(TILE * SCALE / 16))
         # poachers stay at the original character scale
         s_char = max(SCALE, round(1.5 * TILE * SCALE / 16))
         # --- monkey (hero + family share this design, recolored) ---
-        right = surf_from_grid(MONKEY_RIGHT, self._monkey_map(FUR, FUR_DARK), s2)
-        down = surf_from_grid(MONKEY_DOWN, self._monkey_map(FUR, FUR_DARK), s2)
-        up = surf_from_grid(MONKEY_UP, self._monkey_map(FUR, FUR_DARK), s2)
-        self.monkey = {
-            "right": right,
-            "left": hflip(right),
-            "down": down,
-            "up": up,
+        # 3-frame walk cycle keyed by (direction, frame): frame 0 is the
+        # standing pose, 1 is the mid-stride pose, 2 is a 1px body bob so
+        # the gait reads even when standing on a single grid variant.
+        m_cmap = self._monkey_map(FUR, FUR_DARK)
+        base = {
+            "right": surf_from_grid(MONKEY_RIGHT, m_cmap, s2),
+            "down": surf_from_grid(MONKEY_DOWN, m_cmap, s2),
+            "up": surf_from_grid(MONKEY_UP, m_cmap, s2),
         }
+        r_walk = surf_from_grid(MONKEY_RIGHT_WALK, m_cmap, s2)
+        d_walk = surf_from_grid(MONKEY_DOWN_WALK, m_cmap, s2)
+        walk = {"right": r_walk, "down": d_walk}
+        # 3-frame walk cycle: frame 0 = standing pose, 1 = mid-stride legs,
+        # 2 = standing pose with a 1px body bob.
+        self.monkey = {}
+        for d, surf in base.items():
+            self.monkey[(d, 0)] = surf
+            self.monkey[(d, 1)] = walk[d] if d in walk else _bob(surf)
+            self.monkey[(d, 2)] = _bob(surf)
+        # left mirrors the right-facing frames
+        self.monkey[("left", 0)] = hflip(self.monkey[("right", 0)])
+        self.monkey[("left", 1)] = hflip(self.monkey[("right", 1)])
+        self.monkey[("left", 2)] = _bob(hflip(base["right"]))
+        # convenience: single standing surface per direction (cutscenes/HUD)
+        self.monkey_standing = {d: self.monkey[(d, 0)]
+                                for d in ("up", "down", "left", "right")}
 
         # --- family member variants (same design, different fur palettes) ---
         self.family = {}
@@ -981,12 +1180,30 @@ class SpriteBank:
         ]
         for name, fur, accent in family_palettes:
             cmap = self._monkey_map(fur, FUR_DARK, accent_color=accent)
-            r = surf_from_grid(MONKEY_RIGHT, cmap, s2)
-            self.family[name] = {
-                "right": r,
-                "left": hflip(r),
+            base = {
+                "right": surf_from_grid(MONKEY_RIGHT, cmap, s2),
                 "down": surf_from_grid(MONKEY_DOWN, cmap, s2),
                 "up": surf_from_grid(MONKEY_UP, cmap, s2),
+            }
+            fwalk = {
+                "right": surf_from_grid(MONKEY_RIGHT_WALK, cmap, s2),
+                "down": surf_from_grid(MONKEY_DOWN_WALK, cmap, s2),
+            }
+            frames = {}
+            for d, surf in base.items():
+                frames[(d, 0)] = surf
+                frames[(d, 1)] = fwalk[d] if d in fwalk else _bob(surf)
+                frames[(d, 2)] = _bob(surf)
+            frames[("left", 0)] = hflip(frames[("right", 0)])
+            frames[("left", 1)] = hflip(frames[("right", 1)])
+            frames[("left", 2)] = _bob(hflip(base["right"]))
+            self.family[name] = {
+                "frames": frames,
+                # standing pose per direction (cutscenes use this)
+                "right": frames[("right", 0)],
+                "left": frames[("left", 0)],
+                "down": frames[("down", 0)],
+                "up": frames[("up", 0)],
             }
 
         # --- enemy poachers, recolored per theme.
@@ -995,11 +1212,11 @@ class SpriteBank:
         # blade/barrel stands out against the poacher's clothing. ---
         self.poacher = {}
         enemy_colors = {
-            "jungle": ((74, 66, 90), POACHER_SKIN_LOCAL),
-            "village": ((110, 60, 50), POACHER_SKIN_LOCAL),
-            "castle": ((60, 60, 90), (180, 180, 190)),
-            "volcano": ((140, 50, 30), (200, 140, 110)),
-            "city": ((30, 34, 50), (210, 180, 160)),
+            "jungle": ((74, 66, 90), (222, 176, 120), (250, 210, 160), (140, 190, 90)),
+            "village": ((110, 60, 50), (236, 196, 150), (255, 228, 186), (226, 120, 84)),
+            "castle": ((60, 60, 90), (176, 142, 110), (216, 184, 150), (150, 120, 190)),
+            "volcano": ((140, 50, 30), (206, 150, 112), (240, 190, 148), (250, 160, 60)),
+            "city": ((30, 34, 50), (226, 190, 152), (252, 226, 190), (96, 204, 232)),
         }
         def _flip_grid(grid):
             return [row[::-1] for row in grid]
@@ -1011,34 +1228,88 @@ class SpriteBank:
             (1, "right"): RIFLE_RIGHT,
         }
         weapon_accents = {0: MACHETE_ACCENT, 1: RIFLE_ACCENT}
-        for theme_name, (cloth, skin) in enemy_colors.items():
+        # keyed by (weapon, direction, walk frame). Frames 1/2 are the
+        # standing pose shifted 1px down/up so the biped's feet read as a
+        # step while it moves.
+        body_grids = {"down": POACHER_DOWN, "up": POACHER_UP,
+                      "right": POACHER_RIGHT}
+        def _compose_poacher(cloth, skin, skin_hi, weapon, d):
+            """Draw the poacher's full body, then overlay its weapon.
+
+            The body grid and the weapon overlay share the same 16x16
+            footprint: the overlay is rendered with transparent 'A' cells
+            only (plus 'H' for the gripping hand) and blitted on top, so
+            the enemy reads as a character holding a tool instead of a
+            floating blade.
+            """
+            grid = body_grids["right" if d == "left" else d]
+            cloth_hi = tuple(min(255, c + 34) for c in cloth)
+            cloth_lo = tuple(max(0, c - 30) for c in cloth)
+            cmap = {"K": BLACK, "C": cloth, "O": cloth_hi, "D": cloth_lo,
+                    "S": skin, "H": skin_hi, "B": BLACK, "W": WHITE,
+                    "G": (160, 200, 210),   # sunglasses glass glint
+                    "Z": (58, 46, 40)}      # boots
+            surf = surf_from_grid(grid, cmap, s_char)
+            # Weapon overlay: mirror it for LEFT by flipping the composed
+            # right-facing surface. 'A' is the weapon accent, 'H' the
+            # gripping hand (skin highlight); everything else is transparent.
+            if d != "left":
+                overlay_grid = weapon_grids[(weapon, d)]
+                accent = weapon_accents[weapon]
+            else:
+                overlay_grid = weapon_grids[(weapon, "right")]
+                accent = weapon_accents[weapon]
+            ocmap = {"A": accent, "H": skin_hi}
+            overlay = surf_from_grid(overlay_grid, ocmap, s_char)
+            if d == "left":
+                overlay = hflip(overlay)
+                base = hflip(surf)
+            else:
+                base = surf
+            base.blit(overlay, (0, 0))
+            return base
+        for theme_name, (cloth, skin, skin_hi, trim) in enemy_colors.items():
             self.poacher[theme_name] = {}
             for weapon in (0, 1):           # 0 machete, 1 rifle
                 for d in ("down", "up", "right", "left"):
-                    grid = weapon_grids[(weapon, d if d != "left" else "right")]
-                    if d == "left":
-                        grid = _flip_grid(grid)
-                    cmap = {"K": BLACK, "C": cloth, "S": skin, "B": BLACK}
-                    cmap["A"] = weapon_accents[weapon]
-                    self.poacher[theme_name][(weapon, d)] = \
-                        surf_from_grid(grid, cmap, s_char)
+                    surf = _compose_poacher(cloth, skin, skin_hi, weapon, d)
+                    self.poacher[theme_name][(weapon, d, 0)] = surf
+                    self.poacher[theme_name][(weapon, d, 1)] = _bob(surf)
+                    self.poacher[theme_name][(weapon, d, 2)] = _bob(surf)
 
         # --- boss sprite: larger than a poacher, dark coat + greatsword ---
+        # same 3-frame walk-cycle convention as the poachers.
         boss_scale = max(SCALE, round(2.0 * TILE * SCALE / 16))
         boss_grids = {"down": BOSS_DOWN, "up": BOSS_UP}
         right_rows = BOSS_RIGHT
+        # The boss is a caricature: crimson greatcoat, brass buttons, dark
+        # shades, pale face, gleaming steel blade. The 'O' shirt cells get a
+        # cream tone so the arms read against the coat; 'Z' cells are his
+        # polished boots; 'E' the coat's shaded folds.
+        coat = (146, 40, 46)
+        coat_lo = (98, 26, 32)
+        cmap = {"K": BLACK, "R": coat, "E": coat_lo, "G": GOLD,
+                "S": (222, 182, 140), "H": (242, 210, 168),
+                "A": (178, 184, 206), "B": BLACK,
+                "W": (244, 240, 228), "O": CREAM, "Z": (46, 38, 34)}
         self.boss = {}
         for d in ("down", "up", "right", "left"):
             grid = boss_grids.get(d, right_rows if d != "left" else _flip_grid(right_rows))
-            cmap = {"K": BLACK, "R": (110, 34, 40), "S": (200, 168, 130),
-                    "A": (170, 175, 195), "W": (58, 50, 44)}
-            self.boss[d] = surf_from_grid(grid, cmap, boss_scale)
+            surf = surf_from_grid(grid, cmap, boss_scale)
+            self.boss[(d, 0)] = surf
+            self.boss[(d, 1)] = _bob(surf)
+            self.boss[(d, 2)] = _bob(surf)
 
-        # --- walk-behind tall structures (2-5 tiles tall), keyed (kind, height) ---
+        # --- walk-behind structures are built from each region's materials ---
+        # keyed by (theme, kind, height, width): structures come in 1-3 tile
+        # widths and 2-5 tile heights.
         self.tall = {}
-        for kind in (0, 1, 2):          # 0 tree, 1 building, 2 cliff
-            for height in (2, 3, 4, 5):
-                self.tall[(kind, height)] = self._make_tall(kind, height)
+        for theme_name in ("jungle", "village", "castle", "volcano", "city"):
+            for kind in (0, 1, 2):
+                for height in (2, 3, 4, 5):
+                    for width in (1, 2, 3):
+                        self.tall[(theme_name, kind, height, width)] = \
+                            self._make_tall(kind, height, theme_name, width)
 
         # --- props ---
         self.cage = surf_from_grid(CAGE_GRID, {"K": GOLD_DARK}, s)
@@ -1070,52 +1341,73 @@ class SpriteBank:
 
         self.font_big = pygame.font.Font(None, 36)
         self.font_small = pygame.font.Font(None, 24)
+        self.tile_cache = {}
 
     def _build_decorations(self):
         s = SCALE
         D = {}
 
+        # Every table below speaks the SAME shared palette vocabulary
+        # (G/g foliage, T/t timber, R/r red, Y/y gold, W white, B/blue,
+        # K outline, S/s stone, O orange, P purple, . transparent) so all
+        # props read as one cohesive SNES-era set.
         jungle = {
-            10: (TREE_GRID, {"G": GREEN_DARK, "L": GREEN, "T": FUR_DARK}),
-            11: (FLOWER_GRID, {"R": RED, "Y": GOLD, "G": GREEN}),
-            12: (MUSHROOM_GRID, {"R": RED, "W": CREAM}),
-            13: (VINE_GRID, {"V": GREEN_DARK}),
-            14: (GREEN_PATCH_GRID, {"G": GREEN}),
-            15: (LILY_GRID, {"G": GREEN_DARK, "P": (220, 140, 180)}),
-            16: (FLOWERS_ROW_GRID, {"R": RED, "Y": GOLD, "G": GREEN}),
+            10: (TREE_GRID, {"K": OUTLINE, "G": GREEN, "g": LEAF_LIGHT,
+                             "t": BROWN, "T": BROWN_LIGHT, "D": BROWN_DARK}),
+            11: (FLOWER_GRID, {"R": RED, "Y": GOLD, "r": (236, 138, 166), "y": (244, 206, 110),
+                               "g": GREEN, "G": GREEN_DARK}),
+            12: (MUSHROOM_GRID, {"K": OUTLINE, "R": RED, "r": (236, 116, 92),
+                                 "w": CREAM}),
+            13: (VINE_GRID, {"G": GREEN, "g": GREEN_DARK}),
+            14: (GREEN_PATCH_GRID, {"g": GREEN, "G": LEAF_LIGHT}),
+            15: (LILY_GRID, {"g": GREEN_DARK, "G": GREEN, "P": (236, 156, 186)}),
+            16: (FLOWERS_ROW_GRID, {"R": RED, "Y": GOLD, "g": GREEN}),
         }
         village = {
-            20: (HOUSE_GRID, {"R": RED_DARK, "W": CREAM, "B": BLUE_DARK, "D": FUR_DARK}),
-            21: (WELL_GRID, {"K": FUR_DARK, "W": BLUE}),
-            22: (SCARECROW_GRID, {"Y": GOLD, "K": FUR_DARK}),
-            23: (CROP_GRID, {"G": GREEN, "Y": GOLD, "D": FUR_DARK}),
-            24: (GREEN_PATCH_GRID, {"G": GREEN}),
-            25: (FLOWERS_ROW_GRID, {"R": RED, "Y": GOLD, "G": GREEN}),
-            26: (FENCE_GRID, {"K": FUR_DARK}),
+            20: (HOUSE_GRID, {"R": (178, 74, 52), "r": (146, 56, 40),
+                              "W": CREAM, "B": (96, 130, 180),
+                              "b": BLUE_DARK, "D": FUR_DARK, "K": OUTLINE}),
+            21: (WELL_GRID, {"K": OUTLINE, "W": BROWN_LIGHT, "B": BLUE}),
+            22: (SCARECROW_GRID, {"Y": GOLD, "K": OUTLINE}),
+            23: (CROP_GRID, {"g": GREEN, "G": LEAF_LIGHT, "Y": GOLD,
+                             "y": GOLD_DARK, "t": BROWN, "T": BROWN_LIGHT}),
+            24: (GREEN_PATCH_GRID, {"g": GREEN, "G": LEAF_LIGHT}),
+            25: (FLOWERS_ROW_GRID, {"R": RED, "Y": GOLD, "g": GREEN}),
+            26: (FENCE_GRID, {"t": BROWN_LIGHT, "T": BROWN}),
         }
         castle = {
-            30: (PILLAR_GRID, {"G": GREY_LIGHT}),
-            31: (BARREL_GRID, {"K": FUR_DARK, "T": FUR, "L": GOLD}),
-            32: (RUG_GRID, {"P": PURPLE}),
-            33: (ARMOR_GRID, {"K": GREY, "S": GREY_LIGHT}),
-            34: (GREEN_PATCH_GRID, {"G": (90, 130, 90)}),
-            35: (TORCH_GRID, {"O": ORANGE, "Y": GOLD, "T": FUR_DARK}),
+            30: (PILLAR_GRID, {"K": OUTLINE, "S": GREY_LIGHT, "s": STONE_LIGHT}),
+            31: (BARREL_GRID, {"K": OUTLINE, "T": BROWN, "L": GOLD_DARK,
+                               "Y": GOLD}),
+            32: (RUG_GRID, {"K": (70, 40, 96), "P": PURPLE, "p": (96, 62, 122),
+                            "Y": GOLD}),
+            33: (ARMOR_GRID, {"K": OUTLINE, "S": GREY_LIGHT, "s": STONE_LIGHT,
+                              "B": (40, 44, 58)}),
+            34: (GREEN_PATCH_GRID, {"g": (96, 130, 96), "G": (128, 158, 110)}),
+            35: (TORCH_GRID, {"O": ORANGE, "Y": GOLD, "T": BROWN, "t": BROWN_LIGHT}),
         }
         volcano = {
-            40: (ROCK_GRID, {"R": (70, 50, 50), "L": (100, 70, 60), "D": (40, 28, 28)}),
-            41: (CRATER_GRID, {"K": (40, 24, 24), "O": LAVA_DARK, "l": LAVA}),
-            42: (LAVA_FLOW_GRID, {"O": LAVA}),
-            43: (STEAM_GRID, {"W": (200, 200, 210)}),
-            44: (OBSIDIAN_GRID, {"K": (30, 26, 34)}),
+            40: (ROCK_GRID, {"S": (96, 68, 64), "s": (128, 92, 76),
+                             "D": (52, 34, 34)}),
+            41: (CRATER_GRID, {"K": (40, 24, 24), "O": LAVA_DARK,
+                               "o": (120, 36, 22), "y": GOLD, "l": LAVA}),
+            42: (LAVA_FLOW_GRID, {"O": LAVA, "o": LAVA_DARK, "y": GOLD}),
+            43: (STEAM_GRID, {"W": (206, 208, 218)}),
+            44: (OBSIDIAN_GRID, {"K": (46, 38, 52)}),
             45: (BONE_GRID, {"W": CREAM}),
         }
         city = {
-            50: (LAMP_GRID, {"Y": GOLD, "K": (60, 64, 80)}),
-            51: (SKYSCRAPER_GRID, {"K": (44, 48, 66), "W": CYAN, "D": (30, 32, 44)}),
-            52: (VAN_GRID, {"B": BLUE, "W": CYAN, "K": BLACK}),
-            53: (MANHOLE_GRID, {"K": (40, 44, 56)}),
-            54: (GREEN_PATCH_GRID, {"G": (70, 110, 70)}),
-            55: (DUMPSTER_GRID, {"G": (80, 100, 80), "K": (50, 54, 66)}),
+            50: (LAMP_GRID, {"Y": GOLD, "y": (250, 224, 140),
+                             "K": (72, 78, 96)}),
+            51: (SKYSCRAPER_GRID, {"K": (52, 58, 78), "W": (110, 170, 200),
+                                   "y": (250, 220, 130), "D": (34, 36, 50)}),
+            52: (VAN_GRID, {"B": (70, 130, 160), "W": (150, 210, 230),
+                            "b": BLUE_DARK, "K": OUTLINE}),
+            53: (MANHOLE_GRID, {"K": (46, 50, 64), "S": (92, 96, 112),
+                                "s": (124, 128, 144)}),
+            54: (GREEN_PATCH_GRID, {"g": (78, 118, 78), "G": (108, 148, 96)}),
+            55: (DUMPSTER_GRID, {"K": OUTLINE, "G": (88, 116, 92),
+                                 "g": (64, 88, 70)}),
         }
 
         for theme_name, table in (("jungle", jungle), ("village", village),
@@ -1141,28 +1433,41 @@ class SpriteBank:
             "pigeon": (PIGEON_GRID, {"G": GREY_LIGHT, "W": WHITE, "O": ORANGE}),
         }
         for name, (grid, cmap) in tables.items():
-            self.animals[name] = surf_from_grid(grid, cmap, s)
+            surf = surf_from_grid(grid, cmap, s)
+            # 2-frame walk cycle: the critter scuttles between its standing
+            # pose and a 1px bob while it actually moves.
+            self.animals[name] = {0: surf, 1: _bob(surf)}
 
     # ------------------------------------------------------------------
-    def _make_tall(self, kind, height):
+    def _make_tall(self, kind, height, theme_name, width=1):
         """Procedural walk-behind structure, drawn tile-by-tile so it stays
-        crisp: width 3 tiles (one corridor), height 2-5 tiles.
+        crisp: width 1-3 tiles, height 2-5 tiles.
 
         kind 0 = tree (foliage canopy + trunk), 1 = building/masonry block,
         kind 2 = cliff/rock face. The bottom row is the SOLID base tile; the
         rows above it are what the player walks behind.
         """
         s = SCALE
-        w = s * 8  # 2 tiles wide: reads as a structure, still fits corridors
+        w = s * 8 * width  # width in tiles: 1-3 tiles wide
         h = height * s * 16  # full height in pixels
         surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        rng = random.Random(kind * 977 + height * 31)
+        rng = random.Random(kind * 977 + height * 31 + width * 7 +
+                            sum(map(ord, theme_name)))
         base = (height - 1) * s * 16  # y of the base row
+        palette = {
+            "jungle": ((26, 50, 32), (54, 92, 48), (92, 132, 62)),
+            "village": ((72, 54, 38), (128, 98, 62), (190, 156, 104)),
+            "castle": ((38, 40, 54), (78, 80, 100), (132, 136, 152)),
+            "volcano": ((28, 22, 28), (72, 42, 40), (142, 62, 42)),
+            "city": ((24, 30, 44), (54, 66, 84), (96, 124, 142)),
+        }[theme_name]
 
         if kind == 0:      # tree
-            trunk = FUR_DARK
-            leaf_a, leaf_b = GREEN_DARK, GREEN
-            # trunk: base row + middle rows, textured
+            trunk = (72, 48, 32) if theme_name != "volcano" else (48, 34, 30)
+            leaf_a, leaf_b = palette[1], palette[2]
+            if theme_name == "volcano":
+                leaf_a, leaf_b = (54, 38, 34), (112, 54, 38)
+            # trunk: base row + middle rows, textured, with root flare
             tw = s * 4
             tx = (w - tw) // 2
             for y in range(base, h):
@@ -1173,7 +1478,15 @@ class SpriteBank:
                     gx = tx + rng.randint(0, tw - s)
                     pygame.draw.rect(surf, (trunk[0] // 2, trunk[1] // 2, trunk[2] // 2),
                                     (gx, y, s // 2, s))
-            # canopy: stacked blob rows above the base, wide at the bottom
+            # root flare: the trunk widens where it meets the ground
+            for side in (-1, 1):
+                rx = tx + (tw if side > 0 else -s * 2)
+                pygame.draw.rect(surf, trunk, (rx, h - s * 2, s * 2, s * 2))
+                pygame.draw.rect(surf, (trunk[0] // 2, trunk[1] // 2, trunk[2] // 2),
+                                 (rx + s // 2, h - s, s, s))
+            # canopy: stacked blob rows above the base, wide at the bottom.
+            # Each band is a run of overlapping circles so the silhouette
+            # reads as organic foliage rather than a rectangle.
             rows = base // (s * 8) + 3
             for r in range(rows):
                 frac = (r + 1) / rows
@@ -1183,70 +1496,132 @@ class SpriteBank:
                     y0 = 0
                 bw = int(w * (0.55 + 0.45 * frac))
                 x0 = (w - bw) // 2
-                for yy in range(y0, min(h, y0 + band_h), s):
-                    pygame.draw.rect(surf, leaf_a if (r % 2) else leaf_b,
-                                     (x0, yy, bw, s))
-                    # dithered leaf texture
-                    for k in range(bw // (s * 3)):
-                        lx = x0 + rng.randint(0, bw - s)
-                        col = leaf_b if (r % 2) else leaf_a
-                        col = (min(255, col[0] + 26), min(255, col[1] + 26), col[2])
-                        pygame.draw.rect(surf, col, (lx, yy, s, s))
+                cy = y0 + band_h // 2
+                # overlapping leaf clumps across the band
+                n_clumps = max(2, bw // (s * 4))
+                for k in range(n_clumps):
+                    cx = x0 + int(bw * (k + 0.5) / n_clumps)
+                    rad = int(bw * 0.32) + (s if r % 2 else 0)
+                    col = leaf_a if (r + k) % 2 else leaf_b
+                    pygame.draw.circle(surf, col, (cx, cy), rad)
+                # fill the band body so clumps merge into a solid canopy
+                pygame.draw.rect(surf, leaf_a if (r % 2) else leaf_b,
+                                 (x0, y0 + band_h // 4, bw, band_h // 2))
+                # dithered leaf texture + lighter top highlights
+                for k in range(bw // (s * 3)):
+                    lx = x0 + rng.randint(0, bw - s)
+                    col = leaf_b if (r % 2) else leaf_a
+                    col = (min(255, col[0] + 26), min(255, col[1] + 26), col[2])
+                    pygame.draw.rect(surf, col, (lx, y0, s, s))
+                hi = (min(255, leaf_b[0] + 40), min(255, leaf_b[1] + 40),
+                      min(255, leaf_b[2] + 30))
+                for k in range(bw // (s * 4)):
+                    lx = x0 + rng.randint(0, bw - s)
+                    pygame.draw.rect(surf, hi, (lx, y0, s, s // 2))
             return surf
 
         if kind == 1:      # building / masonry
-            wall = (96, 82, 74)
-            wall_hi = (122, 106, 94)
-            roof = (58, 48, 44)
+            wall, wall_hi, roof = palette
             # body rows
             for y in range(0, h, s):
                 row = y // s
                 shade = wall if row % 3 else wall_hi
                 pygame.draw.rect(surf, shade, (0, y, w, s))
-                # brick seams
+                seam = palette[0]
                 if row % 2 == 0:
-                    pygame.draw.rect(surf, (40, 34, 32), (0, y, w, s // 2))
-                # windows every few rows
-                if row % 4 == 1 and y < base:
+                    pygame.draw.rect(surf, seam, (0, y, w, s // 2))
+                # Windows and masonry details are region-specific.
+                if theme_name in ("village", "city") and row % 4 == 1 and y < base:
                     for wx in range(s * 2, w - s * 4, s * 6):
                         pygame.draw.rect(surf, (24, 26, 40), (wx, y, s * 2, s * 2))
-                        pygame.draw.rect(surf, (226, 182, 66), (wx + s // 2, y + s // 2, s, s))
+                        glass = (226, 182, 66) if theme_name == "village" else (90, 190, 220)
+                        pygame.draw.rect(surf, glass, (wx + s // 2, y + s // 2, s, s))
+                elif theme_name == "castle" and row % 5 == 2 and y < base:
+                    pygame.draw.rect(surf, (22, 24, 34), (w // 2 - s, y, s * 2, s * 3))
+                elif theme_name == "volcano" and row % 4 == 2:
+                    pygame.draw.rect(surf, (196, 76, 40), (s, y, s, s // 2))
             # roof cap
             pygame.draw.rect(surf, roof, (0, 0, w, s * 2))
-            pygame.draw.rect(surf, (30, 26, 24), (0, 0, w, s))
+            pygame.draw.rect(surf, palette[0], (0, 0, w, s))
+            if theme_name == "village":
+                pygame.draw.polygon(surf, (142, 54, 42),
+                                    [(0, s * 3), (w // 2, 0), (w, s * 3)])
+            elif theme_name == "castle":
+                for x in range(0, w, s * 2):
+                    pygame.draw.rect(surf, wall_hi, (x, 0, s, s * 2))
+            elif theme_name == "city":
+                for x in range(s, w, s * 3):
+                    pygame.draw.rect(surf, (90, 190, 220), (x, s, s, s))
             # door on the base row
             dw = s * 4
             pygame.draw.rect(surf, (46, 34, 28), ((w - dw) // 2, base, dw, h - base))
-            pygame.draw.rect(surf, (226, 182, 66), ((w - dw) // 2 + dw - s * 2,
-                                                     base + s * 2, s, s))
+            hardware = (226, 182, 66) if theme_name != "city" else (90, 200, 230)
+            pygame.draw.rect(surf, hardware, ((w - dw) // 2 + dw - s * 2,
+                                               base + s * 2, s, s))
             return surf
 
-        # kind 2: cliff / rock face
-        rock = (84, 74, 78)
-        rock_hi = (112, 100, 104)
-        rock_lo = (52, 46, 50)
-        for y in range(0, h, s):
-            row = y // s
-            shade = rock_hi if row % 5 == 0 else rock_lo if row % 5 == 4 else rock
-            pygame.draw.rect(surf, shade, (0, y, w, s))
-            # crack lines
-            if row % 3 == 0:
-                cx = rng.randint(0, w - s * 2)
-                pygame.draw.rect(surf, rock_lo, (cx, y, s, s * 2))
-            # highlight speckles
-            for k in range(3):
-                sx = rng.randint(0, w - s)
-                pygame.draw.rect(surf, rock_hi, (sx, y, s // 2, s // 2))
-        # jagged top edge
-        for x in range(0, w, s * 2):
-            top = rng.randint(0, s * 2)
-            pygame.draw.rect(surf, rock_hi, (x, top, s * 2, s))
+        # kind 2: cliff / rock face. Built from stacked, irregular boulder
+        # polygons so the silhouette reads as natural rock, not a flat wall.
+        rock_lo, rock, rock_hi = palette
+        # fill the body first
+        pygame.draw.rect(surf, rock, (0, 0, w, h))
+        # stacked boulder bands: each band is a run of overlapping polygons
+        band_h = s * 8
+        n_bands = max(1, h // band_h)
+        for b in range(n_bands):
+            y0 = h - band_h * (b + 1)
+            if y0 < 0:
+                y0 = 0
+            shade = rock if b % 2 else rock_hi if b % 3 == 0 else rock_lo
+            n_chunks = max(2, w // (s * 4))
+            for k in range(n_chunks):
+                cx = int(w * (k + 0.5) / n_chunks)
+                cw = int(w / n_chunks) + s * 2
+                ch = band_h + s * 2
+                # irregular hexagonal boulder chunk
+                pts = [(cx - cw // 2, y0 + ch),
+                       (cx - cw // 2 + s, y0 + ch // 3),
+                       (cx - cw // 4, y0),
+                       (cx + cw // 4, y0 + s // 2),
+                       (cx + cw // 2 - s, y0 + ch // 3),
+                       (cx + cw // 2, y0 + ch)]
+                col = shade if (b + k) % 2 else rock
+                pygame.draw.polygon(surf, col, pts)
+                # lit top facet on each boulder
+                pygame.draw.polygon(surf, rock_hi,
+                                    [(cx - cw // 4, y0), (cx + cw // 4, y0 + s // 2),
+                                     (cx, y0 + s)])
+        # crack lines running down the face
+        for _ in range(max(2, w // (s * 4))):
+            cx = rng.randint(0, w - s)
+            cy = rng.randint(0, h - s * 3)
+            pygame.draw.line(surf, rock_lo, (cx, cy),
+                             (cx + rng.randint(-s, s), cy + s * 3), s // 2)
+        # highlight speckles
+        for _ in range(w * h // (s * s * 6)):
+            sx = rng.randint(0, w - s)
+            sy = rng.randint(0, h - s)
+            pygame.draw.rect(surf, rock_hi, (sx, sy, s // 2, s // 2))
+        if theme_name == "volcano":
+            for _ in range(max(1, h // (s * 6))):
+                gy = rng.randint(0, h - s)
+                pygame.draw.line(surf, (214, 78, 36), (rng.randint(0, w - s * 2), gy),
+                                 (rng.randint(0, w - s), gy + s * 2), s // 2)
+        elif theme_name == "jungle":
+            # moss creeping up the lower face
+            for _ in range(max(2, w // (s * 3))):
+                mx = rng.randint(0, w - s * 2)
+                my = rng.randint(h // 2, h - s)
+                pygame.draw.rect(surf, (64, 112, 58), (mx, my, s * 2, s))
         return surf
 
     @staticmethod
     def _monkey_map(fur, dark, accent_color=None):
+        # Macaque design: 'D' is the universal warm-near-black, used as
+        # both the chunky outline and the small beady eyes so family
+        # recolors never tint the pupils. 'S' peach muzzle, 'L' sheen.
         cmap = {
-            "F": fur, "D": dark, "S": SKIN, "B": BLACK, "N": (60, 40, 30),
+            "F": fur, "D": BLACK, "S": SKIN, "N": (46, 30, 24),
             "L": FUR_LIGHT, ".": None, " ": None,
         }
         if accent_color is not None:
@@ -1257,77 +1632,312 @@ class SpriteBank:
 POACHER_SKIN_LOCAL = (200, 168, 130)
 
 
-def tile_surface(bank, tile_id, theme_name, frame=0):
-    """Draw a themed floor/wall/water tile with rich procedural texture."""
-    from .config import THEMES, FLOOR, WALL, WATER, EXIT, EMPTY
+def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
+                 region_mat=None):
+    """Return a cached, region-specific tile with crisp pixel-art material detail.
+
+    `region_mat` is the fill color of a themed sub-region (config.REGIONS):
+    FLOOR tiles drawn with it use the region's ground material (e.g. swamp
+    moss, crop-field dirt, bone-yard dust) instead of the theme's base floor.
+    """
+    from .config import THEMES, FLOOR, WALL, WATER, SWAMP, SAND, MUD
     t = THEMES[theme_name]
     size = TILE * SCALE
     s = SCALE
+    variant = (tile_x * 17 + tile_y * 31) % 16
+    animated = tile_id in (WATER, _LAVA_ID, _FIRE_ID)
+    frame_key = frame % 2 if animated else 0
+    cache_key = (theme_name, tile_id, variant, frame_key, region_mat)
+    cached = bank.tile_cache.get(cache_key)
+    if cached is not None:
+        return cached
     surf = pygame.Surface((size, size))
-    rng = random.Random(hash((theme_name, tile_id, frame // 2)) & 0xFFFF)
+    theme_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(theme_name))
+    rng = random.Random(theme_seed + tile_id * 7919 + variant * 104729 + frame_key * 31)
+
+    if tile_id == FLOOR and region_mat is not None:
+        # themed sub-region ground: fill with the region material and add a
+        # little material speckle so the area reads as its own place
+        surf.fill(region_mat)
+        light = tuple(min(255, c + 26) for c in region_mat)
+        dark = tuple(max(0, c - 22) for c in region_mat)
+        for _ in range(8):
+            gx, gy = rng.randrange(1, size - s), rng.randrange(1, size - s)
+            col = light if rng.random() < 0.6 else dark
+            pygame.draw.rect(surf, col, (gx, gy, s * rng.choice((1, 2)), s))
+        bank.tile_cache[cache_key] = surf
+        return surf
 
     if tile_id == FLOOR:
         surf.fill(t["floor"])
-        # mottled ground: deterministic speckle pattern
-        for gy in range(0, size, s * 2):
-            for gx in range(0, size, s * 2):
-                if rng.random() < 0.35:
-                    col = t["floor2"]
-                    pygame.draw.rect(surf, col, (gx, gy, s, s))
-                elif rng.random() < 0.12:
-                    pygame.draw.rect(surf, t["wall"], (gx, gy, s, s))
-        # faint tile seam
-        pygame.draw.rect(surf, t["floor2"], (0, 0, size, s // 2))
-        pygame.draw.rect(surf, t["floor2"], (0, 0, s // 2, size))
+        dA, dB = t["detailA"], t["detailB"]
+        dHi, dLo = t["detailHi"], t["detailLo"]
+        if theme_name == "jungle":
+            # mossy floor: soft light patches, grass tufts and fallen leaves,
+            # all drawn from the jungle palette so tiles stay cohesive
+            for _ in range(3):
+                gx, gy = rng.randrange(0, size - s * 3), rng.randrange(0, size - s * 3)
+                pygame.draw.ellipse(surf, dA, (gx, gy, s * 4, s * 3))
+            for _ in range(4):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                # little grass tuft: three blades
+                for bx in (0, s, s * 2):
+                    pygame.draw.rect(surf, dB if bx else dHi,
+                                     (gx + bx, gy + (s // 2 if bx == s else 0), s // 2, s))
+            for _ in range(2):
+                gx, gy = rng.randrange(size - s * 2), rng.randrange(size - s * 2)
+                pygame.draw.rect(surf, dLo, (gx, gy, s * 2, s))  # leaf shadow
+            if variant % 3 == 0:
+                pygame.draw.rect(surf, dHi, (size // 2, size // 2, s, s))
+        elif theme_name == "village":
+            # packed-earth path: horizontal straw flecks and a subtle rut
+            for _ in range(6):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dA, (gx, gy, s * rng.choice((2, 3)), s // 2))
+            for _ in range(3):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dB, (gx, gy, s, s // 2))  # straw highlight
+            gy = size // 2 + (variant % 3) * s // 2
+            pygame.draw.line(surf, dLo, (0, gy), (size, gy), s // 2)
+            if variant % 4 == 0:
+                pygame.draw.rect(surf, dHi, (s, s, s, s))  # pebble
+        elif theme_name == "castle":
+            # flagstone floor: offset courses, chipped corners, sheen
+            half = size // 2
+            pygame.draw.rect(surf, dLo, (0, 0, size, s // 2))
+            pygame.draw.rect(surf, dLo, (0, half, size, s // 2))
+            pygame.draw.rect(surf, dLo, (half, 0, s // 2, half))
+            off = (variant % 2) * (size // 4)
+            for gy in (0, half):
+                for gx in range(off, size, size // 2):
+                    pygame.draw.rect(surf, dLo, (gx, gy, s // 2, half))
+            for _ in range(3):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dA, (gx, gy, s, s))     # worn spot
+            pygame.draw.rect(surf, dB, (s * 2, s * 2, s, s // 2))  # sheen
+            if variant % 5 == 0:
+                pygame.draw.rect(surf, dLo, (size - s * 3, size - s * 2, s * 2, s))
+        elif theme_name == "volcano":
+            # cracked basalt: dark plates, glowing seams, ember specks
+            for _ in range(4):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dLo, (gx, gy, s * 2, s))
+            for _ in range(3):
+                gx, gy = rng.randrange(size - s * 2), rng.randrange(size - s * 2)
+                pygame.draw.rect(surf, dA, (gx, gy, s, s))
+            if variant % 3 == 0:
+                # glowing crack through the plate
+                x0, y0 = s, size - s * 2
+                pygame.draw.line(surf, (178, 60, 32), (x0, y0),
+                                 (size // 2, size // 2), s // 2)
+                pygame.draw.line(surf, (178, 60, 32), (size // 2, size // 2),
+                                 (size - s, s), s // 2)
+                pygame.draw.rect(surf, (232, 92, 40), (size // 2 - s // 2,
+                                                       size // 2 - s // 2, s, s))
+            if variant % 4 == 1:
+                pygame.draw.rect(surf, (250, 160, 60), (s * 2, s * 3, s // 2, s // 2))
+        elif theme_name == "city":
+            # asphalt slab: expansion joints, tar patches, painted marking
+            pygame.draw.rect(surf, dLo, (0, 0, size, s // 2))
+            pygame.draw.rect(surf, dLo, (0, 0, s // 2, size))
+            for _ in range(5):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dA, (gx, gy, s, s))
+            for _ in range(2):
+                gx, gy = rng.randrange(s, size - s * 2), rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, dB, (gx, gy, s * 2, s // 2))
+            if variant % 4 == 0:
+                # faded lane marking on the avenue slabs
+                pygame.draw.rect(surf, (196, 190, 150), (size // 2 - s // 2, 0,
+                                                         s, size))
+            if variant % 5 == 2:
+                pygame.draw.rect(surf, dHi, (s * 2, size - s * 2, s, s // 2))
+        bank.tile_cache[cache_key] = surf
         return surf
 
     if tile_id == WALL:
-        # masonry block: base, lit top edge, dark seams, speckled grain
+        # Each region's walls are built from that setting's own scenery:
+        # jungle = tree trunks + dense bush walls, village = timber-framed
+        # adobe, castle = cut-stone masonry, volcano = basalt rock with lava
+        # seams, city = concrete facade with lit windows.
         surf.fill(t["wall"])
-        pygame.draw.rect(surf, t["wall2"], (0, 0, size, s))          # lit top
-        pygame.draw.rect(surf, BLACK, (0, size - s, size, s))        # shadow bottom
-        pygame.draw.rect(surf, BLACK, (size - s, 0, s, size))        # shadow right
-        # brick courses
-        mid = size // 2
-        pygame.draw.rect(surf, t["wall2"], (0, mid, size, s // 2))
-        pygame.draw.rect(surf, BLACK, (0, mid + s // 2, size, s // 2))
-        # vertical seams offset per course
-        off = 0 if frame % 2 == 0 else size // 4
-        for bx in range(-size // 2 + off, size, size // 2):
-            pygame.draw.rect(surf, BLACK, (bx, 0, s // 2, mid))
-            pygame.draw.rect(surf, BLACK, (bx + size // 4, mid, s // 2, size - mid))
-        # grain speckle
-        for _ in range(6):
-            gx = rng.randint(0, size - s)
-            gy = rng.randint(0, size - s)
-            pygame.draw.rect(surf, t["wall2"], (gx, gy, s // 2, s // 2))
+        if theme_name == "jungle":
+            # dense jungle bush wall: layered leaf clumps over dark undergrowth
+            pygame.draw.rect(surf, (26, 52, 32), (0, 0, size, size))
+            for _ in range(14):
+                gx = rng.randrange(-s, size)
+                gy = rng.randrange(-s, size)
+                r = rng.randrange(s * 2, s * 4)
+                col = rng.choice(((34, 74, 42), (44, 92, 50), t["wall2"], (58, 108, 58)))
+                pygame.draw.circle(surf, col, (gx, gy), r)
+            # a few lighter leaf highlights on the upper clumps
+            for _ in range(6):
+                gx = rng.randrange(size)
+                gy = rng.randrange(size // 2)
+                pygame.draw.circle(surf, (112, 150, 74), (gx, gy), rng.randrange(s, s * 2))
+            # woody trunk strips woven through the foliage
+            for _ in range(2):
+                gx = rng.randrange(s, size - s * 2)
+                pygame.draw.rect(surf, (74, 52, 34), (gx, 0, s * 2, size))
+                pygame.draw.rect(surf, (96, 68, 44), (gx + s // 2, 0, s, size))
+            # dark rim so wall tiles read as solid against the floor
+            pygame.draw.rect(surf, (16, 34, 22), (0, 0, size, size), s // 2)
+        elif theme_name == "village":
+            # adobe wall with exposed timber framing and a tiled cap
+            surf.fill((172, 132, 88))
+            pygame.draw.rect(surf, (140, 104, 66), (0, 0, size, s * 2))
+            for _ in range(6):
+                gx, gy = rng.randrange(size), rng.randrange(s * 2, size)
+                pygame.draw.rect(surf, (196, 156, 108), (gx, gy, s * 2, s))
+            # timber posts and a diagonal brace
+            pygame.draw.rect(surf, (92, 62, 44), (0, 0, s, size))
+            pygame.draw.rect(surf, (92, 62, 44), (size - s, 0, s, size))
+            pygame.draw.line(surf, (92, 62, 44), (s, s * 2), (size - s, size - s * 2), s)
+            # terracotta tile cap along the top
+            for gx in range(0, size, s * 2):
+                pygame.draw.rect(surf, (150, 74, 52), (gx, 0, s * 2, s))
+                pygame.draw.rect(surf, (178, 92, 62), (gx, 0, s, s))
+        elif theme_name == "castle":
+            # cut-stone masonry: offset courses with mortar lines
+            surf.fill(t["wall"])
+            pygame.draw.rect(surf, t["wall2"], (0, 0, size, s))
+            for gy in range(s, size, s * 2):
+                off = (gy // (s * 2) % 2) * (size // 4)
+                pygame.draw.line(surf, (34, 36, 48), (0, gy), (size, gy), s // 2)
+                for gx in range(off, size, size // 2):
+                    pygame.draw.line(surf, (34, 36, 48), (gx, gy), (gx, min(size, gy + s * 2)), s // 2)
+            # chiselled highlights on a couple of stones
+            for _ in range(3):
+                gx = rng.randrange(size - s * 2)
+                gy = rng.randrange(s, size - s)
+                pygame.draw.line(surf, (110, 110, 130), (gx, gy), (gx + s * 2, gy), s // 2)
+        elif theme_name == "volcano":
+            # jagged basalt rock face split by glowing lava seams
+            surf.fill((52, 30, 32))
+            for _ in range(9):
+                gx, gy = rng.randrange(-s, size), rng.randrange(-s, size)
+                pts = [(gx, gy), (gx + s * 3, gy + s), (gx + s * 2, gy + s * 3),
+                       (gx - s, gy + s * 2)]
+                col = rng.choice(((70, 40, 40), (88, 48, 42), t["wall2"]))
+                pygame.draw.polygon(surf, col, pts)
+            # glowing cracks
+            for _ in range(3):
+                x0, y0 = rng.randrange(size), rng.randrange(size)
+                pygame.draw.line(surf, (214, 78, 36), (x0, y0),
+                                 (min(size, x0 + s * 3), min(size, y0 + s * 2)), s // 2)
+                pygame.draw.line(surf, (255, 140, 60), (x0, y0),
+                                 (min(size, x0 + s * 2), min(size, y0 + s)), s // 2)
+            pygame.draw.rect(surf, (30, 16, 18), (0, 0, size, size), s // 2)
+        elif theme_name == "city":
+            # concrete facade panel with lit windows and a steel ledge
+            surf.fill((44, 48, 62))
+            pygame.draw.rect(surf, t["wall2"], (s, s, size - s * 2, size - s * 2))
+            for _ in range(3):
+                gx = rng.randrange(s, size - s * 3)
+                gy = rng.randrange(s, size - s * 4)
+                window = pygame.Rect(gx, gy, s * 2, s * 3)
+                pygame.draw.rect(surf, (28, 32, 46), window)
+                lit = rng.random() < 0.6
+                pygame.draw.rect(surf, (255, 214, 120) if lit else (80, 170, 200),
+                                 window.inflate(-s, -s), 1)
+            # horizontal steel ledge + rivets
+            pygame.draw.rect(surf, (70, 76, 94), (0, size - s * 2, size, s))
+            for gx in range(s, size, s * 3):
+                pygame.draw.rect(surf, (110, 118, 138), (gx, size - s * 2 + s // 2, s // 2, s // 2))
+        if variant % 4 == 0:
+            pygame.draw.line(surf, t["wall2"], (0, 0), (size, 0), s // 2)
+        if variant % 4 == 1:
+            pygame.draw.line(surf, BLACK, (size - s // 2, 0), (size - s // 2, size), s // 2)
+        bank.tile_cache[cache_key] = surf
         return surf
 
     if tile_id == WATER:
-        surf.fill(t["water"])
-        # animated ripple bands + glints
+        # shallow water: deep base tone, lighter ripple bands and a foam
+        # glint, all tinted from the theme palette so rivers/lakes match
+        # their surroundings instead of flashing pure white
+        base = t["water"]
+        light = tuple(min(255, c + 46) for c in base)
+        dark = tuple(max(0, c - 26) for c in base)
+        surf.fill(base)
+        # gentle horizontal banding (depth variation)
+        for i, wy in enumerate((size // 4, size // 2, 3 * size // 4)):
+            pygame.draw.rect(surf, dark if i % 2 else light,
+                             (0, wy, size, s // 2))
+        # animated surface ripple: two drifting dashes per band
         off = (frame * s) % size
         for i, wy in enumerate((size // 4, size // 2, 3 * size // 4)):
             shift = (off + i * size // 3) % size
-            pygame.draw.rect(surf, WHITE, (shift, wy, size // 3, s // 2))
-            pygame.draw.rect(surf, t["wall2"] if "wall2" in t else t["floor2"],
-                             ((shift + size // 2) % size, wy + s, size // 4, s // 2))
-        # sparkles
+            pygame.draw.rect(surf, light, (shift, wy, size // 3, s // 2))
+            pygame.draw.rect(surf, t["detailHi"] if "detailHi" in t else WHITE,
+                             ((shift + size // 2) % size, wy, size // 5, s // 2))
+        # foam sparkle
         if rng.random() < 0.5:
-            pygame.draw.rect(surf, WHITE, (rng.randint(0, size - s), rng.randint(0, size - s), s, s))
+            pygame.draw.rect(surf, light,
+                             (rng.randint(0, size - s), rng.randint(0, size - s), s, s))
+        bank.tile_cache[cache_key] = surf
         return surf
 
     if tile_id in HAZARD_TILES:
-        return _hazard_surface(tile_id, theme_name, frame)
+        surf = _hazard_surface(tile_id, theme_name, frame)
+        bank.tile_cache[cache_key] = surf
+        return surf
+
+    if tile_id in (SWAMP, SAND, MUD):
+        # soft slow-ground tiles: each reads clearly as its own surface
+        if tile_id == SWAMP:
+            # murky bog: dark olive water with a sunken sheen, lily glints
+            base, light, dark = (52, 74, 48), (78, 104, 66), (34, 52, 32)
+            surf.fill(base)
+            for _ in range(5):
+                gx, gy = rng.randrange(0, size - s * 3), rng.randrange(0, size - s * 3)
+                pygame.draw.ellipse(surf, dark, (gx, gy, s * 3, s * 2))
+            for _ in range(3):
+                gx, gy = rng.randrange(0, size - s), rng.randrange(0, size - s)
+                pygame.draw.rect(surf, light, (gx, gy, s * 2, s // 2))
+            if variant % 3 == 0:
+                pygame.draw.ellipse(surf, (110, 150, 84),
+                                    (size - s * 3, size - s * 3, s * 2, s * 2))
+        elif tile_id == SAND:
+            # loose beach/desert sand: warm grain, wind ripples, shell fleck
+            base, light, dark = (214, 186, 128), (236, 212, 160), (186, 156, 102)
+            surf.fill(base)
+            for i, wy in enumerate((size // 4, size // 2, 3 * size // 4)):
+                shift = (variant * s + i * size // 5) % size
+                pygame.draw.rect(surf, light, (shift, wy, size // 2, s // 2))
+            for _ in range(6):
+                gx, gy = rng.randrange(0, size - s), rng.randrange(0, size - s)
+                pygame.draw.rect(surf, dark if rng.random() < 0.5 else light,
+                                 (gx, gy, s // 2, s // 2))
+            if variant % 4 == 1:
+                pygame.draw.rect(surf, WHITE,
+                                 (size - s * 2, size // 2, s, s))
+        else:
+            # trodden mud: wet brown with boot prints and a sticky glint
+            base, light, dark = (104, 82, 56), (136, 110, 78), (78, 60, 40)
+            surf.fill(base)
+            for _ in range(4):
+                gx, gy = rng.randrange(0, size - s * 2), rng.randrange(0, size - s * 2)
+                pygame.draw.ellipse(surf, dark, (gx, gy, s * 2, s))
+            if variant % 2 == 0:
+                pygame.draw.ellipse(surf, dark,
+                                    (size // 3, size // 3, s * 2, s * 2))
+                pygame.draw.ellipse(surf, light,
+                                    (size // 3, size // 3, s * 2, s // 2))
+            pygame.draw.rect(surf, light,
+                             (rng.randrange(0, size - s), rng.randrange(0, size - s),
+                              s, s // 2))
+        bank.tile_cache[cache_key] = surf
+        return surf
 
     # fallback floor
     surf.fill(t["floor"])
+    bank.tile_cache[cache_key] = surf
     return surf
 
 
 def _hazard_surface(tile_id, theme_name, frame=0):
-    """Procedural texture for damaging hazard tiles (lava, fire, spikes,
-    thorns, ice). Animated where it makes sense."""
+    """Procedural texture for damaging hazard tiles (lava, fire, spikes).
+    Animated where it makes sense."""
     from .config import THEMES
     t = THEMES[theme_name]
     size = TILE * SCALE
@@ -1365,26 +1975,6 @@ def _hazard_surface(tile_id, theme_name, frame=0):
                                 [(sx, size), (sx + s, size // 3), (sx + s * 2, size)])
             pygame.draw.polygon(surf, (230, 230, 240),
                                 [(sx + s // 2, size), (sx + s, size // 3), (sx + s + s // 2, size)])
-        return surf
-
-    if tile_id == _THORNS_ID:
-        # thorny vine patch
-        surf.fill((30, 60, 30))
-        for _ in range(8):
-            gx = rng.randint(0, size - s * 2)
-            gy = rng.randint(0, size - s * 2)
-            pygame.draw.rect(surf, (60, 110, 50), (gx, gy, s, s * 2))
-            pygame.draw.rect(surf, (140, 160, 90), (gx + s // 2, gy, s // 2, s))
-        return surf
-
-    if tile_id == _ICE_ID:
-        # slippery frost
-        surf.fill((150, 190, 220))
-        for _ in range(6):
-            gx = rng.randint(0, size - s * 2)
-            gy = rng.randint(0, size - s * 2)
-            pygame.draw.rect(surf, (210, 235, 250), (gx, gy, s * 2, s))
-        pygame.draw.rect(surf, WHITE, (0, 0, size, s // 2))
         return surf
 
     surf.fill(t["floor"])
