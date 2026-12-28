@@ -252,21 +252,35 @@ def main():
     foe.update(1 / 60, g.player.rect, g.grid, pygame.time.get_ticks())
     # the foe may have slid away from the player in that first update;
     # give it a few frames to re-approach
-    chase_seen = foe.state == "chase"
+    # a melee foe this close may report "attack" instead of "chase" — it is
+    # the standoff pose of the chase, so both count as having closed in
+    def engaged(p):
+        return p.state in ("chase", "attack")
+    chase_seen = engaged(foe)
     for _ in range(10):
         if chase_seen:
             break
         foe.update(1 / 60, g.player.rect, g.grid, pygame.time.get_ticks())
-        chase_seen = foe.state == "chase"
+        chase_seen = engaged(foe)
     assert chase_seen, "enemy did not enter chase state near player"
+    # a melee foe that closes all the way into swing range holds position
+    # ("attack" standoff) instead of charging, so track the TOTAL approach:
+    # the enemy has engaged as soon as it stops being patrol-far
     start = foe.rect.center
+    start_dist = abs(foe.rect.centerx - g.player.rect.centerx) + \
+        abs(foe.rect.centery - g.player.rect.centery)
+    engaged = False
     moved = 0
     for _ in range(60):
         foe.update(1 / 60, g.player.rect, g.grid, pygame.time.get_ticks())
+        if foe.state == "attack":
+            engaged = True
+            break
         moved = abs(foe.rect.centerx - start[0]) + abs(foe.rect.centery - start[1])
         if moved > 5:
             break
-    assert moved > 5, "chasing enemy did not move toward the player"
+    assert moved > 5 or engaged, \
+        "chasing enemy did not move toward the player"
     print(f"enemy chase: OK ({moved}px toward player)")
 
     # --- 4c. enemies move inside the REAL game loop (update_playing must
@@ -292,7 +306,8 @@ def main():
     foe3.rect.center = (g4.player.rect.centerx + 3 * SPRITE_SIZE,
                         g4.player.rect.centery)
     g4.update_playing(1 / 60)
-    assert foe3.state == "chase", "enemy did not chase in game loop"
+    assert foe3.state in ("chase", "attack"), \
+        "enemy did not chase in game loop"
     print("enemy chase in game loop: OK")
 
     # --- 4d. enemy weapons: machete (melee) vs rifle (ranged) + boss ---

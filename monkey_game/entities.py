@@ -8,9 +8,14 @@ import pygame
 from .config import (SOLID_TILES, TILE, SCALE, PLAYER_SPEED,
                      ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, ANIMAL_SPEED,
                      MELEE_MAX_HP, RANGED_MAX_HP, BOSS_MAX_HP,
-                     WATER, SLOW_TILES, WATER_SLOW_FACTOR)
+                     WATER, SLOW_TILES, WATER_SLOW_FACTOR,
+                     ENEMY_ATTACK_REACH, CHASE_SPEED_FRACTION)
 
 SPRITE_SIZE = TILE * SCALE  # on-screen tile size (96 px with SCALE=6)
+
+# melee attack range: the hero's half-width plus the standoff margin, so a
+# chasing machete poacher stops just outside the hero's body
+MELEE_ATTACK_RANGE = ENEMY_ATTACK_REACH + SPRITE_SIZE // 2
 
 DIR_VECTORS = {
     "up": (0, -1),
@@ -242,9 +247,13 @@ class Poacher(Entity):
         else:
             self.dir = "down" if dy > 0 else "up"
 
-    def update(self, dt, player_rect, grid, now):
+    def update(self, dt, player_rect, grid, now, player=None):
         if self.dead:
             return
+        # the caller (the game loop) keeps the poachers' rects out of the
+        # hero's body; direct callers that don't need that (tests, cutscenes)
+        # can opt out
+        avoid_hero = player is not None
 
         mx, my = self.rect.center
         px, py = player_rect.center
@@ -252,14 +261,32 @@ class Poacher(Entity):
         chasing = dist < 4.5 * SPRITE_SIZE
         self.state = "chase" if chasing else "patrol"
 
+        # chasing is computed relative to the hero's ACTUAL pace (terrain
+        # penalties included), so a chasing poacher is always a little
+        # slower than the hero — even while he wades or trudges
         if chasing:
-            speed = ENEMY_CHASE_SPEED
+            speed = self._hero_speed(player) * CHASE_SPEED_FRACTION
             tx, ty = px, py
             # ranged poachers (and the boss) shoot at the player in range
             if self.weapon != self.WEAPON_MACHETE and now >= self.next_shot \
                     and dist < 7.0 * SPRITE_SIZE:
                 self.next_shot = now + self.shot_cooldown
                 self.fire_bullet(player_rect, now)
+            # melee poachers never crowd the hero's tile: they hold a
+            # standoff just outside his body and swing from there, so the
+            # two sprites never overlap while attacking. The attack window
+            # is a little wider than the chase radius so a melee foe closing
+            # on the hero stops and swings instead of stepping into him.
+            if self.weapon == self.WEAPON_MACHETE and \
+                    dist < MELEE_ATTACK_RANGE:
+                self.state = "attack"
+                if abs(px - mx) >= abs(py - my):
+                    self.dir = "right" if px > mx else "left"
+                else:
+                    self.dir = "down" if py > my else "up"
+                self.anim += dt * 8
+                self.anim_frame = int(self.anim) % 3  # swing cycle
+                return
         else:
             speed = ENEMY_PATROL_SPEED
             if now > self.wander_until:
@@ -280,13 +307,40 @@ class Poacher(Entity):
             self.dir = "down" if vy > 0 else "up"
 
         before = self.rect.topleft
-        self.slide(vx * dt, vy * dt, grid)
+        # chase steps never walk into the hero's tile: the hero's body acts
+        # as a solid while closing in, so a poacher slides around him (or
+        # stops at melee reach) instead of overlapping his sprite
+        solids = (player_rect,) if (avoid_hero and chasing) else ()
+        self.slide(vx * dt, vy * dt, grid, solids)
+        if avoid_hero and chasing and \
+                self.rect.colliderect(player_rect.inflate(2, 2)):
+            # already inside the hero's body (knockback, spawn, or the hero
+            # walking into the poacher): hold the overlap out instead of
+            # letting the chase shove the poacher through him
+            gap_x = mx - px
+            gap_y = my - py
+            gap = max(1.0, math.hypot(gap_x, gap_y))
+            push = ENEMY_ATTACK_REACH - gap
+            if push > 0:
+                mx = self.rect.centerx + gap_x / gap * push
+                my = self.rect.centery + gap_y / gap * push
+                self.rect.center = (mx, my)
         # only advance the gait while the poacher actually moves
         if self.rect.topleft != before:
             self.anim += dt * 8
             self.anim_frame = int(self.anim) % 3
         else:
             self.anim_frame = 0
+
+    def _hero_speed(self, player):
+        """The hero's CURRENT movement speed in px/s, including the terrain
+        penalty (wading/trudging halves it) — the baseline a chasing poacher
+        is compared against so the hero always stays slightly faster. `player`
+        is the hero Monkey driving the frame (None -> plain walk speed)."""
+        if player is None:
+            return PLAYER_SPEED / CHASE_SPEED_FRACTION
+        slowed = player.on_slow_tile(self.game.grid)
+        return max(1.0, PLAYER_SPEED * (WATER_SLOW_FACTOR if slowed else 1.0))
 
     def draw(self, surface, bank, cam_x=0, cam_y=0):
         if self.dead:

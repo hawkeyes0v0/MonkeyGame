@@ -184,10 +184,12 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   A cage is never placed on or beside a hazard, so every rescue approach is
   safe, and cages always spawn a good distance from the starting point —
   rescuing family is always a journey into the middle of the level.
-- Walk with **Arrow keys / WASD**. The monkey walks slightly **faster than
-  any poacher** — even a chasing one — so you can always break away on open
-  ground. Touch a **golden cage** to rescue that family member — rescued
-  family follow you in a line, EarthBound-style.
+- Walk with **Arrow keys / WASD**. The monkey walks **faster than any
+  poacher** — even a chasing one, even when he is wading or trudging through
+  soft ground — so you can always break away. Melee poachers **swing from a
+  standoff** just outside your body instead of crowding your tile. Touch a
+  **golden cage** to rescue that family member — rescued family follow you
+  in a line, EarthBound-style.
 - **Win condition per level: defeat the level's boss and rescue 2 family
   members.** The **exit portal opens on the tile where the boss dies** — and
   it only appears once both conditions are met, opening the way to the next

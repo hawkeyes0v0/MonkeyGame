@@ -15,12 +15,25 @@ FPS = 60
 # --- Movement speeds (derived from one consistent base so everything scales
 #     together and stays in proportion: speeds are in TILES per second) ---
 BASE_SPEED = 4.0            # tiles/sec: the monkey's walking speed
-# the hero is slightly FASTER than even a chasing enemy (4.5 tiles/sec vs
-# 3.0), so a determined player can always outrun the poachers on open ground
+# the hero is FASTER than even a chasing enemy (4.5 tiles/sec vs 3.0), so a
+# determined player can always outrun the poachers; PLAYER_MIN_SPEED below
+# keeps that true even while he wades or trudges through soft ground
 PLAYER_SPEED = 1.125 * BASE_SPEED * TILE * SCALE  # px/sec (4.5 tiles/sec)
 ENEMY_PATROL_SPEED = 0.5 * BASE_SPEED * TILE * SCALE   # half speed while wandering
 ENEMY_CHASE_SPEED = 0.75 * BASE_SPEED * TILE * SCALE    # 3/4 speed when chasing
 ANIMAL_SPEED = 0.25 * BASE_SPEED * TILE * SCALE        # slow, harmless critters
+# chasing is computed RELATIVE to the hero's CURRENT speed (see Poacher
+# .update): a chasing poacher always moves at this fraction of wherever the
+# hero is right now, so he is slower even while the hero wades or trudges
+# through soft ground. The constant above is the open-ground value used for
+# patrol pacing and as a fallback.
+CHASE_SPEED_FRACTION = 0.75
+
+# --- Enemy attack standoff (px) ---
+# Melee poachers attack from just OUTSIDE the hero's body: they hold at
+# least REACH px between their centers and swing, instead of walking into
+# his tile and overlapping his sprite.
+ENEMY_ATTACK_REACH = TILE * SCALE + 8      # one tile + a hair of margin
 
 # --- Base palette ---
 BLACK       = (11, 15, 22)

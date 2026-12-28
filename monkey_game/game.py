@@ -20,6 +20,11 @@ from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
 # the static pre-rendered ground layer)
 ANIMATED_TILES = frozenset({_WATER_ID, _LAVA_ID, _FIRE_ID})
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
+from .config import ENEMY_ATTACK_REACH
+
+# melee strike reach: the standoff distance at which a machete poacher's
+# swing lands (center-to-center), a hair beyond the sprite overlap
+MELEE_STRIKE_REACH = ENEMY_ATTACK_REACH + 6
 
 
 # ---------------------------------------------------------------------------
@@ -368,10 +373,22 @@ class Game:
         # First, move every live poacher: they patrol when the player is far
         # and CHASE when the player is close enough.
         for p in self.poachers:
-            p.update(dt, self.player.rect, self.grid, now)
+            p.update(dt, self.player.rect, self.grid, now, self.player)
 
         for p in self.poachers:
-            if not p.dead and self.player.rect.colliderect(p.rect):
+            if p.dead:
+                continue
+            # melee poachers strike from just outside the hero's body: they
+            # swing when the hero is within REACH of their center, not only
+            # on direct rect overlap (which the standoff keeps apart)
+            if p.weapon == Poacher.WEAPON_MACHETE:
+                dx = self.player.rect.centerx - p.rect.centerx
+                dy = self.player.rect.centery - p.rect.centery
+                reach = MELEE_STRIKE_REACH
+                in_reach = dx * dx + dy * dy <= reach * reach
+            else:
+                in_reach = self.player.rect.colliderect(p.rect)
+            if in_reach:
                 if self.player.hurt(p.attack, now):
                     self._knock_back_player(p.rect)
                     if self.player.hp <= 0:
