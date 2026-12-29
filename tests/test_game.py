@@ -288,19 +288,34 @@ def main():
     #     drive them, not just direct calls) and contact starts a battle.
     #     A wandering enemy can be corridor-constrained, so check that SOME
     #     enemy moves rather than requiring every one to.
+    #
+    #     Performance optimization: only enemies within ACTIVE_ENEMY_RANGE
+    #     of the hero are simulated per frame (distant ones are frozen).
+    #     The test verifies BOTH sides of that behavior: an enemy near the
+    #     hero moves through the real loop, and one far away stays frozen.
+    from monkey_game.game import ACTIVE_ENEMY_RANGE
     g4 = Game(screen, map_seed=4242)
     g4.new_game()
     g4.state = "playing"
-    starts = [p.rect.center for p in g4.poachers]
+    # put a patrol enemy inside the active range of the hero's position
+    near_foe = g4.poachers[0]
+    near_foe.rect.center = (g4.player.rect.centerx + 3 * SPRITE_SIZE,
+                            g4.player.rect.centery)
+    far_foe = g4.poachers[1]
+    far_foe.rect.center = (g4.player.rect.centerx + 30 * SPRITE_SIZE,
+                           g4.player.rect.centery)
+    near_start = near_foe.rect.center
+    far_start = far_foe.rect.center
     for _ in range(180):
         g4._refresh_solids()
         g4.update_playing(1 / 60)
-    moved_any = any(
-        abs(p.rect.centerx - s[0]) + abs(p.rect.centery - s[1]) > 10
-        for p, s in zip(g4.poachers, starts)
-    )
-    assert moved_any, "no enemy moved in the game loop"
-    print("enemy moves in game loop: OK")
+    assert (abs(near_foe.rect.centerx - near_start[0])
+            + abs(near_foe.rect.centery - near_start[1])) > 10, \
+        "nearby enemy did not move in the game loop"
+    assert (abs(far_foe.rect.centerx - far_start[0])
+            + abs(far_foe.rect.centery - far_start[1])) == 0, \
+        "far-away enemy should stay frozen (performance optimization)"
+    print("enemy moves in game loop: OK (far enemies frozen)")
 
     # enemy close to the player enters chase state via the game loop
     foe3 = g4.poachers[1]

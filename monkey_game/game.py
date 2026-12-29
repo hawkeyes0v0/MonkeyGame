@@ -22,9 +22,27 @@ ANIMATED_TILES = frozenset({_WATER_ID, _LAVA_ID, _FIRE_ID})
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
 from .config import ENEMY_ATTACK_REACH
 
+# Only poachers within this many pixels of the hero are updated per frame.
+# The rest keep their last pose until the hero approaches them. Distant
+# enemies can't affect the hero anyway — even the widest sightline (9
+# tiles) plus their attack reach stay well inside this radius — so freezing
+# their AI off screen costs nothing and keeps the per-frame update cost
+# flat as levels grow. A frozen enemy never drifts, so it cannot sneak up
+# on the hero while asleep.
+ACTIVE_ENEMY_RANGE = 12 * SPRITE_SIZE
+
 # melee strike reach: the standoff distance at which a machete poacher's
 # swing lands (center-to-center), a hair beyond the sprite overlap
 MELEE_STRIKE_REACH = ENEMY_ATTACK_REACH + 6
+
+# follower-trail sampling: a new trail point is only appended once the hero
+# has walked this many pixels, and the deque keeps a bounded number of them.
+# Only the last handful of segments matter (each follower trails at most a
+# few FOLLOW_GAPs behind), so sampling by distance instead of per frame cuts
+# the per-frame trail scan in update_followers down to a handful of short
+# iterations regardless of frame rate.
+TRAIL_SAMPLE_PX = 6
+TRAIL_SAMPLES = 100
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +141,12 @@ class Game:
         self.follower_positions = {}  # member id -> pygame.math.Vector2
         self.follower_dirs = {}    # member id -> facing direction string
         self.follower_anim = {}       # member id -> walk-cycle phase
-        self.trail = collections.deque(maxlen=400)  # player position history
+        # Player position history sampled at a fixed distance apart (not
+        # every frame). Only the last few segments matter — each follower
+        # trails at most a handful of gaps (FOLLOW_GAP) behind the hero, so
+        # 100 samples x 6px spans ~600px, far more than the conga line needs.
+        self.trail = collections.deque(maxlen=TRAIL_SAMPLES)  # player positions
+        self._trail_last = None  # last sampled trail position
         self.message = ""
         self.message_until = 0
         self.story_text = ""
@@ -151,6 +174,20 @@ class Game:
         self._home_bg = None         # pre-rendered homecoming sky/field
         self._big_yurt = None        # yurt scaled once for the cutscene
         self._story_panel = {}       # (story_text, level_index) -> panel surface
+        # per-frame caches (invalidated when their input values change):
+        #   animated tiles (water/lava/fire) are cached per shimmer frame
+        #   instead of recomputing region material + edge blend every frame
+        self._anim_surf_cache = {}
+        self._anim_cache_frame = None
+        # HUD text caches: re-rendered only when the text actually changes
+        self._hud_stats_txt = None
+        self._hud_stats_str = None
+        self._hud_name_txt = None
+        self._hud_name_lvl = None
+        self._msg_txt = None
+        self._msg_str = None
+        # partial-heart caches: fill fraction -> darkened heart surface
+        self._heart_part_cache = {}
 
     # ------------------------------------------------------------------
     def new_game(self):
@@ -163,6 +200,7 @@ class Game:
         self.follower_dirs = {}
         self.follower_anim = {}
         self.trail.clear()
+        self._trail_last = None
         self.load_level(0)
         self.state = "story"
         self.story_text = story.LEVELS[0]["intro"] + "\n\n" + self.portal_desc
@@ -230,6 +268,7 @@ class Game:
         self.follower_dirs = {}
         self.follower_anim = {}
         self.trail.clear()
+        self._trail_last = None
         self.message = ""
         self.bullets = []
 
@@ -340,8 +379,17 @@ class Game:
         # them until the cage is freed / the poacher is beaten
         self.player.update(dt, keys, self.grid, self.solid_objects)
 
-        # record trail for the family followers
-        self.trail.append(self.player.rect.center)
+        # record trail for the family followers. Sampled every few pixels of
+        # actual movement instead of every frame: the followers only ever
+        # read back a few hundred pixels of trail, and the distance-sampled
+        # trail keeps the per-frame walk-back cheap (and stable across frame
+        # rates) without changing how the conga line bends.
+        center = self.player.rect.center
+        if (self._trail_last is None
+                or abs(center[0] - self._trail_last[0])
+                + abs(center[1] - self._trail_last[1]) >= TRAIL_SAMPLE_PX):
+            self.trail.append(center)
+            self._trail_last = center
 
         # family follows single-file behind the hero
         self.update_followers(dt)
@@ -394,10 +442,13 @@ class Game:
         # is far and CHASE within the short melee sightline, while ranged
         # foes see him from twice as far but plant their feet and shoot
         # instead of charging.
-        for p in self.poachers:
+        # one selection shared by both passes: the same enemies move and
+        # get checked for contact damage in this frame
+        active = self._active_poachers()
+        for p in active:
             p.update(dt, self.player.rect, self.grid, now, self.player)
 
-        for p in self.poachers:
+        for p in active:
             if p.dead:
                 continue
             # melee strikes (machete foes, and the boss's great sword) reach
@@ -632,6 +683,22 @@ class Game:
         return (self.boss is not None and self.boss.dead
                 and len(self.player.freed) >= FAMILY_PER_LEVEL)
 
+    def _active_poachers(self):
+        """The live poachers within ACTIVE_ENEMY_RANGE of the hero — the
+        ones whose AI can actually affect the fight. Distant enemies are
+        frozen this frame (off-camera they can't see the hero anyway, since
+        their sightline barely reaches past the visible screen), which keeps
+        the per-frame update cost flat as levels grow.
+
+        The movement and contact-damage passes walk this SAME list so an
+        enemy is never struck by a body that never moved."""
+        hx, hy = self.player.rect.center
+        rng_sq = ACTIVE_ENEMY_RANGE * ACTIVE_ENEMY_RANGE
+        return [p for p in self.poachers
+                if not p.dead
+                and (p.rect.centerx - hx) ** 2
+                + (p.rect.centery - hy) ** 2 <= rng_sq]
+
     def _refresh_solids(self):
         """Rebuild the list of solid rects (live poachers only).
 
@@ -720,22 +787,42 @@ class Game:
         screen.blit(ground, (0, 0),
                     (cam_x, cam_y, min(SCREEN_W, ground.get_width() - cam_x),
                      min(SCREEN_H, ground.get_height() - cam_y)))
+        # animated-tile surfaces are cached per animation frame (their
+        # content only changes with the 2-frame shimmer cycle and the
+        # tile's own region material), so the region-material + edge-blend
+        # work is not recomputed for the same tile on every frame
+        cache = self._anim_surf_cache
+        if self._anim_cache_frame != frame:
+            # the 2-frame shimmer cycle flipped: drop the previous frame's
+            # surfaces so the water/lava/fire tiles redraw
+            cache.clear()
+            self._anim_cache_frame = frame
         for ty in range(ty0, ty1 + 1):
             for tx in range(tx0, tx1 + 1):
                 t = self.grid[ty][tx]
                 if t in ANIMATED_TILES:
-                    surf = tile_surface(self.bank, t, self.current_theme,
-                                        frame, tx, ty,
-                                        region_mat=region_material(
-                                            self.current_theme,
-                                            self.decor[ty][tx]))
+                    key = (t, tx, ty, self.current_theme)
+                    surf = cache.get(key)
+                    if surf is None:
+                        surf = tile_surface(self.bank, t, self.current_theme,
+                                            frame, tx, ty,
+                                            region_mat=region_material(
+                                                self.current_theme,
+                                                self.decor[ty][tx]))
+                        cache[key] = surf
                     screen.blit(surf, (tx * SPRITE_SIZE - cam_x,
                                        ty * SPRITE_SIZE - cam_y))
 
-        # animals wander under the actors
+        # animals wander under the actors, but only when they are on (or
+        # near) the visible screen: wandering off-camera critters can't be
+        # seen, so they idle instead of burning collision checks each frame
+        vis_l, vis_t = cam_x - SPRITE_SIZE, cam_y - SPRITE_SIZE
+        vis_r, vis_b = cam_x + SCREEN_W + SPRITE_SIZE, cam_y + SCREEN_H + SPRITE_SIZE
         for animal in self.animals:
-            animal.update(1 / 60, self.grid)
-            animal.draw(screen, self.bank, cam_x, cam_y)
+            if (vis_l < animal.rect.right and animal.rect.left < vis_r
+                    and vis_t < animal.rect.bottom and animal.rect.top < vis_b):
+                animal.update(1 / 60, self.grid)
+                animal.draw(screen, self.bank, cam_x, cam_y)
 
         # poachers (enemies). Previously these were drawn at raw world
         # coordinates without the camera offset, which put them off-screen —
@@ -939,11 +1026,18 @@ class Game:
             if frac >= 1:
                 hud.blit(heart, (x, heart_y))
             elif frac > 0:
-                partial = heart.copy()
-                mw = max(1, int(hw * frac))
-                mask = pygame.Surface((mw, hh), pygame.SRCALPHA)
-                mask.fill((255, 255, 255, 255))
-                partial.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+                # partial hearts are cached per fill fraction: the common
+                # full-health state reuses one surface instead of building a
+                # mask + copy for each heart every frame
+                frac_key = round(frac, 2)
+                partial = self._heart_part_cache.get(frac_key)
+                if partial is None:
+                    partial = heart.copy()
+                    mw = max(1, int(hw * frac))
+                    mask = pygame.Surface((mw, hh), pygame.SRCALPHA)
+                    mask.fill((255, 255, 255, 255))
+                    partial.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+                    self._heart_part_cache[frac_key] = partial
                 hud.blit(partial, (x, heart_y))
             else:
                 hud.blit(heart_empty, (x, heart_y))
@@ -951,21 +1045,32 @@ class Game:
         # --- level name + stats (right of hearts) ---
         lvl = story.LEVELS[self.level_index]
         stats_x = 12 + 5 * (hw + 8) + 16
-        # level name in gold, small caps
-        name_txt = self.small_font.render(lvl["name"].upper(), True, (226, 182, 66))
-        hud.blit(name_txt, (stats_x, 8))
-        # stats line below
+        # level name in gold, small caps (re-rendered only when the level
+        # changes instead of once per frame)
+        if self._hud_name_txt is None or self._hud_name_lvl != lvl:
+            self._hud_name_txt = self.small_font.render(
+                lvl["name"].upper(), True, (226, 182, 66))
+            self._hud_name_lvl = lvl
+        hud.blit(self._hud_name_txt, (stats_x, 8))
+        # stats line below (re-rendered only when one of its values changes)
         stats = (f"HP {self.player.hp}   Banana Power {self.player.banana_power}   "
                  f"Bananas {self.player.bananas}   "
                  f"Family {len(self.player.freed)}/5")
-        stats_txt = self.small_font.render(stats, True, (235, 235, 220))
-        hud.blit(stats_txt, (stats_x, 8 + name_txt.get_height() + 4))
+        if self._hud_stats_txt is None or self._hud_stats_str != stats:
+            self._hud_stats_txt = self.small_font.render(stats, True, (235, 235, 220))
+            self._hud_stats_str = stats
+        hud.blit(self._hud_stats_txt, (stats_x, 8 + self._hud_name_txt.get_height() + 4))
 
         self.screen.blit(hud, (0, 0))
 
         now = pygame.time.get_ticks()
         if now < self.message_until and self.message:
-            msg = self.body_font.render(self.message, True, (235, 235, 220))
+            # the banner text only changes when a new message appears, so
+            # the font render is cached across frames
+            if self._msg_txt is None or self._msg_str != self.message:
+                self._msg_txt = self.body_font.render(self.message, True, (235, 235, 220))
+                self._msg_str = self.message
+            msg = self._msg_txt
             bg = pygame.Surface((msg.get_width() + 16, msg.get_height() + 8))
             bg.fill((11, 15, 22))
             bg.set_alpha(210)
