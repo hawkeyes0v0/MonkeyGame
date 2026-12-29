@@ -120,7 +120,11 @@ class Monkey(Entity):
         super().__init__(game, ty, tx)
         self.max_hp = 20
         self.hp = 20
-        self.psi_points = 0
+        # "Banana Power": grows with every banana and every poacher beaten.
+        # Every 10 points make coconut throws hit 1.5x harder (see
+        # Game.coconut_damage). It carries over between levels — the game
+        # copies it onto the new hero in Game.load_level.
+        self.banana_power = 0
         self.bananas = 0
         self.freed = []          # list of family member ids rescued so far
         self.inv_until = 0

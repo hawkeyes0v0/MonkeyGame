@@ -729,6 +729,57 @@ def main():
     assert bar_px > 0, "health bar not drawn for a wounded enemy"
     print("health bar: OK (drawn after first hit)")
 
+    # --- 6b. Banana Power: gained from pickups/kills, boosts coconuts
+    #          1.5x per 10 points, and carries over between levels ---
+    g6 = Game(screen, map_seed=4242)
+    g6.new_game()
+    g6.state = "playing"
+    assert g6.player.banana_power == 0
+    assert g6.coconut_damage() == 1
+    # 10 points -> 1.5x
+    g6.player.banana_power = 10
+    assert abs(g6.coconut_damage() - 1.5) < 1e-9
+    # 20 points -> 2.25x (stacking)
+    g6.player.banana_power = 20
+    assert abs(g6.coconut_damage() - 2.25) < 1e-9
+    # banana pickup adds power (and counts the banana)
+    g6.player.banana_power = 0
+    bpk = g6.pickups[0]
+    bpk.kind = "banana"
+    g6.player.rect.center = bpk.rect.center
+    g6.update_playing(1 / 60)
+    assert g6.player.banana_power == 1, "banana pickup should add Banana Power"
+    # killing a poacher adds power
+    victim = next(p for p in g6.poachers if p is not g6.boss)
+    before = g6.player.banana_power
+    g6._kill_poacher(victim)
+    assert g6.player.banana_power == before + 1, "kill should add Banana Power"
+    # carries over between levels
+    carried = g6.player.banana_power
+    g6.load_level(1)
+    assert g6.player.banana_power == carried, "Banana Power must carry over"
+    # the fresh hero's health is back to the base maximum
+    assert g6.player.max_hp == 20 and g6.player.hp == 20
+
+    # hearts eaten at full health push HP above the maximum for the level
+    g6.player.hp = g6.player.max_hp
+    g6.player.inv_until = 0
+    from monkey_game.entities import Pickup
+    hpk = Pickup(g6, *g6.player.tile_pos, "heart")
+    hpk.rect.center = g6.player.rect.center
+    g6.pickups.append(hpk)
+    max_before = g6.player.max_hp
+    # run just the pickup part: stop before enemy contact by clearing foes
+    saved_foes = g6.poachers
+    g6.poachers = []
+    g6.update_playing(1 / 60)
+    g6.poachers = saved_foes
+    assert g6.player.hp == max_before + 8, \
+        f"full-health heart should heal past max (hp={g6.player.hp})"
+    assert g6.player.max_hp == max_before + 8, \
+        "max HP should rise with the over-heal"
+    print("Banana Power: OK (gains, 1.5x per 10, carry-over, over-max hearts)")
+
     # --- 7. coconut is rate-limited (cooldown) ---
     g4.last_coconut = pygame.time.get_ticks()
     before = len(g4.coconuts)

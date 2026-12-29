@@ -678,7 +678,7 @@ COCONUT_GRID = [
     "...KKKK...",
 ]
 
-# cage, exit door, hearts, banana, PSI sparkle
+# cage, exit door, hearts, banana, Banana Power sparkle
 CAGE_GRID = [
     "KKKKKKKKKKKK",
     "K.K..K..K..K",
@@ -739,7 +739,7 @@ BANANA_GRID = [
     "......YY..",
 ]
 
-PSI_GRID = [
+BANANA_POWER_GRID = [
     "...W...",
     "..WWW..",
     ".WWBWW.",
@@ -1380,7 +1380,7 @@ class SpriteBank:
         self.heart_full = surf_from_grid(HEART_FULL, {"R": RED, "D": RED_DARK}, s)
         self.heart_empty = surf_from_grid(HEART_EMPTY, {"D": (70, 40, 40)}, s)
         self.banana = surf_from_grid(BANANA_GRID, {"Y": GOLD, "G": GREEN_DARK}, s)
-        self.psi = surf_from_grid(PSI_GRID, {"W": WHITE, "B": CYAN}, s)
+        self.banana_power = surf_from_grid(BANANA_POWER_GRID, {"W": WHITE, "B": CYAN}, s)
         self.sparkle = surf_from_grid(SPARKLE_GRID, {"W": WHITE, "B": CYAN}, s)
         self.coconut = surf_from_grid(COCONUT_GRID, {"K": FUR_DARK, "L": FUR, "D": (60, 38, 20)}, s)
         self.yurt = surf_from_grid(

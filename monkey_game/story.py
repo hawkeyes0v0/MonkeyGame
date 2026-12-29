@@ -38,7 +38,7 @@ WHY THE POACHERS TOOK THE FAMILY (the full storyline, now with extra silliness):
     silver banana peel where the family had slept, plus a note from his
     mother that read: "Follow the peel. Also, bring snacks." He follows the
     Great Poacher Trail through all five lands, rescuing his family one level
-    at a time, learning PSI moves from spirit trees (they owe him money), and
+    at a time, learning Banana Power moves from spirit trees (they owe him money), and
     finally confronting the Poacher King in the Smog City.
 
     Each level's win condition is to rescue TWO family members from their
@@ -52,7 +52,7 @@ WHY THE POACHERS TOOK THE FAMILY (the full storyline, now with extra silliness):
 # Level definitions in trail order. Each entry:
 #   name        : display name
 #   theme       : palette key
-#   boss        : (name, hp, attack, psi_power)
+#   boss        : (name, hp, attack, banana_power)
 #   areas       : the themed sub-regions the generator can place on this
 #                 level (mirrors config.REGIONS[theme]); the level intro
 #                 text clues the player about them, since the cages can hide
@@ -116,7 +116,7 @@ LEVELS = [
         ),
         "rescue_text": (
             "The village pen is empty! Bellowpatch fled north to his Castle "
-            "of Cold Stone. The villagers give you a PSI Sparkle — use it "
+            "of Cold Stone. The villagers give you a Banana Power Sparkle — use it "
             "in battle to heal."
         ),
     },
@@ -130,7 +130,7 @@ LEVELS = [
         "intro": (
             "Baron Lard the Fat keeps your family locked in the castle dungeon "
             "while he hunts for the Moon Banana himself. He is the weakest of "
-            "the great Bosses, but his armor is thick, he knows a PSI trick "
+            "the great Bosses, but his armor is thick, he knows a Banana Power trick "
             "or two, and his armor was definitely bought one size too small. "
             "Do not mention it.\n\n"
             "CLUE OF THE PEEL: the castle is a maze of stone halls — a grand "
@@ -214,17 +214,19 @@ LEVEL_FAMILY = {
     "city": [],          # the King holds everyone — handled by boss fight
 }
 
-# PSI moves unlocked as the story progresses
-PSI_MOVES = [
+# Banana Power moves unlocked as the story progresses
+BANANA_POWER_MOVES = [
     {"name": "PK Sparkle", "cost": 0, "power": 0, "heal": 4,
-     "desc": "Heal 4 HP with warm PSI light.", "unlock_level": 1},
+     "desc": "Heal 4 HP with warm Banana Power light.", "unlock_level": 1},
     {"name": "PK Freeze", "cost": 3, "power": 5, "heal": 0,
-     "desc": "Ice PSI damage (5).", "unlock_level": 2},
+     "desc": "Ice Banana Power damage (5).", "unlock_level": 2},
     {"name": "PK Fire", "cost": 5, "power": 8, "heal": 0,
-     "desc": "Fire PSI damage (8).", "unlock_level": 3},
+     "desc": "Fire Banana Power damage (8).", "unlock_level": 3},
     {"name": "PK Starstorm", "cost": 8, "power": 12, "heal": 0,
-     "desc": "Ultimate PSI damage (12).", "unlock_level": 5},
+     "desc": "Ultimate Banana Power damage (12).", "unlock_level": 5},
 ]
+# backwards-compatible alias
+PSI_MOVES = BANANA_POWER_MOVES
 
 # Flavor text for the title screen (family-first, extra silly)
 TITLE_TAGLINE = "The Monkey Family's Great Moon Banana Quest"

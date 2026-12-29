@@ -227,8 +227,12 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 - Defeat poachers by **throwing coconuts** (Z/X/Space, 175 ms cooldown; the
   coconut flies 3x faster than a walking pace and falls out of the air after
   15 tiles) or by
-  luring them into hazards. Each kill grants +1 PSI.
-- **Bananas** heal every 5 collected; **hearts** restore 8 HP.
+  luring them into hazards. Each kill grants +1 Banana Power.
+- **Banana Power**: every banana collected and every poacher beaten adds to
+  your Banana Power meter, and it **carries over between levels**. For every
+  10 points of Banana Power your coconuts deal 1.5x more damage.
+- **Bananas** heal every 5 collected; **hearts** restore 8 HP — and a heart
+  eaten at FULL health pushes you above max HP for the rest of that level.
 - Clear all five levels to trigger the victory cutscene: family reunion, the
   walk home to the yurt, and **THE END**.
 

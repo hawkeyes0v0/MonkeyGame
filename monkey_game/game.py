@@ -168,6 +168,10 @@ class Game:
         self.story_text = story.LEVELS[0]["intro"] + "\n\n" + self.portal_desc
 
     def load_level(self, index):
+        # Banana Power carries over between levels: remember the old hero's
+        # total and hand it to the fresh hero below (hearts/temporary max-HP
+        # over-healing do NOT carry over — a new hero starts anew)
+        carry_banana_power = getattr(self.player, "banana_power", 0)
         lvl = story.LEVELS[index]
         self.current_theme = lvl["theme"]
         # each level has its own size/shape/direction; keep w/h for the
@@ -180,6 +184,7 @@ class Game:
         self.portal_desc = portal_desc
 
         self.player = Monkey(self, spawn[0], spawn[1])
+        self.player.banana_power = carry_banana_power
         self.player.freed = []
 
         self.animals = []
@@ -350,7 +355,7 @@ class Game:
                 self.followers.append(member)
                 self.grid[cage["rect"].top // SPRITE_SIZE][cage["rect"].left // SPRITE_SIZE] = FLOOR
                 self.show_message(f"{member.capitalize()} rescued! ({len(self.player.freed)} family free)", 2500)
-                self.player.psi_points += 1
+                self.player.banana_power += 1
                 if self.win_condition_met():
                     self.show_message("The exit portal has OPENED!", 3000)
 
@@ -360,12 +365,27 @@ class Game:
                 self.pickups.remove(pk)
                 if pk.kind == "banana":
                     self.player.bananas += 1
+                    self.player.banana_power += 1
                     if self.player.bananas % 5 == 0:
                         self.player.heal(4)
                         self.show_message("Yum! Bananas restore 4 HP.", 1800)
                 else:
+                    # hearts always heal 8 — but when eaten at FULL health
+                    # they push the hero above max HP for the rest of this
+                    # level (each full-health heart adds one more heart's
+                    # worth of headroom; the cap resets with the next
+                    # level's fresh hero)
+                    at_full = self.player.hp >= self.player.max_hp
+                    if at_full:
+                        # heal past the cap, then raise the cap to match
+                        self.player.max_hp += 8
                     self.player.heal(8)
-                    self.show_message("A heart restores 8 HP!", 1800)
+                    if at_full:
+                        self.show_message(
+                            "Full health! The heart pushes you past the max!",
+                            1800)
+                    else:
+                        self.show_message("A heart restores 8 HP!", 1800)
 
         # enemy contact hurts the player (Zelda-style touch damage), then the
         # player is knocked back and given brief invulnerability.
@@ -477,9 +497,18 @@ class Game:
         c = Coconut(self, ty, tx, self.player.dir)
         self.coconuts.append(c)
 
+    def coconut_damage(self):
+        """Damage of one coconut throw: base 1, boosted 1.5x for every 10
+        points of Banana Power (10-19 power -> 1.5 dmg, 20-29 -> 2.25, ...).
+        Damage stays fractional — enemy health is float-based, so 10+ power
+        shaves a partial pip off 2-hp foes while genuinely speeding up kills
+        (rifle foes die in 2 boosted hits, the boss in 3)."""
+        return 1.5 ** (self.player.banana_power // 10)
+
     def _update_coconuts(self, dt):
-        """Move all live coconuts; each hit costs a poacher 1 hp (its health
-        bar shrinks). Enemies die only when their bar is empty."""
+        """Move all live coconuts; each hit costs a poacher damage (its
+        health bar shrinks). Enemies die only when their bar is empty. With
+        Banana Power the coconut hit is boosted (see coconut_damage)."""
         if not self.coconuts:
             return
         survivors = []
@@ -490,7 +519,7 @@ class Game:
             hit = False
             for p in self.poachers:
                 if not p.dead and c.rect.colliderect(p.rect):
-                    if p.hit(1):
+                    if p.hit(self.coconut_damage()):
                         self._kill_poacher(p)
                     hit = True
                     break
@@ -505,7 +534,7 @@ class Game:
         poacher.dead = True
         if poacher in self.poachers:
             self.poachers.remove(poacher)
-        self.player.psi_points += 1
+        self.player.banana_power += 1
         if poacher is self.boss:
             # the exit portal opens on the tile where the boss falls
             self._spawn_portal(poacher)
@@ -515,7 +544,7 @@ class Game:
                 self.show_message(
                     "Boss defeated! Rescue 2 family members to open the exit!", 2600)
         else:
-            self.show_message("Poacher down! +1 PSI", 1200)
+            self.show_message("Poacher down! +1 Banana Power", 1200)
 
     def update_followers(self, dt):
         """Family members walk single-file behind the hero, EarthBound-style.
@@ -926,7 +955,7 @@ class Game:
         name_txt = self.small_font.render(lvl["name"].upper(), True, (226, 182, 66))
         hud.blit(name_txt, (stats_x, 8))
         # stats line below
-        stats = (f"HP {self.player.hp}   PSI {self.player.psi_points}   "
+        stats = (f"HP {self.player.hp}   Banana Power {self.player.banana_power}   "
                  f"Bananas {self.player.bananas}   "
                  f"Family {len(self.player.freed)}/5")
         stats_txt = self.small_font.render(stats, True, (235, 235, 220))
