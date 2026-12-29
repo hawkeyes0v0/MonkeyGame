@@ -6,10 +6,12 @@ import random
 import pygame
 
 from .config import (SOLID_TILES, TILE, SCALE, PLAYER_SPEED,
-                     ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, ANIMAL_SPEED,
+                     ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, MELEE_CHASE_SPEED,
+                     ANIMAL_SPEED,
                      MELEE_MAX_HP, RANGED_MAX_HP, BOSS_MAX_HP,
                      WATER, SLOW_TILES, WATER_SLOW_FACTOR,
-                     ENEMY_ATTACK_REACH, CHASE_SPEED_FRACTION,
+                     ENEMY_ATTACK_REACH, MELEE_ATTACK_WINDOW,
+                     CHASE_SPEED_FRACTION,
                      MELEE_SIGHT_RANGE, RANGED_SIGHT_RANGE, BULLET_RANGE_TILES)
 
 SPRITE_SIZE = TILE * SCALE  # on-screen tile size (96 px with SCALE=6)
@@ -18,11 +20,24 @@ SPRITE_SIZE = TILE * SCALE  # on-screen tile size (96 px with SCALE=6)
 # chasing machete poacher stops just outside the hero's body
 MELEE_ATTACK_RANGE = ENEMY_ATTACK_REACH + SPRITE_SIZE // 2
 
+# Diagonal throws fly sqrt(2) x further in each axis for the same flight
+# distance, so the range gate uses Euclidean distance from the launch point.
+COCONUT_DIAG_RANGE = 0.95
+
 DIR_VECTORS = {
     "up": (0, -1),
     "down": (0, 1),
     "left": (-1, 0),
     "right": (1, 0),
+}
+
+# Diagonal (8-way) throw directions: unit vectors, used when the hero moves
+# diagonally so his coconuts fly along the actual movement direction.
+DIAG_DIR_VECTORS = {
+    "up-left": (-0.7071, -0.7071),
+    "up-right": (0.7071, -0.7071),
+    "down-left": (-0.7071, 0.7071),
+    "down-right": (0.7071, 0.7071),
 }
 
 
@@ -130,6 +145,11 @@ class Monkey(Entity):
         self.inv_until = 0
         self.walk_anim = 0.0
         self.anim_frame = 0      # walk animation frame (0..3)
+        # The direction the hero is actually MOVING this frame, one of the 4
+        # cardinals or the 4 diagonals ("up-left", ...). Updated by update();
+        # Game.throw_coconut reads it so diagonal movement throws diagonal
+        # coconuts. Defaults to the facing direction ("down") when standing.
+        self.move_dir = "down"
 
     @property
     def hearts(self):
@@ -171,11 +191,23 @@ class Monkey(Entity):
             before = self.rect.topleft
             self.slide(vx * dt, vy * dt, grid, extra_solids)
             moved = self.rect.topleft != before
+            # 8-way movement direction for diagonal coconut throws: both
+            # axes held -> diagonal, one axis -> cardinal
+            if vx and vy:
+                vert = "up" if vy < 0 else "down"
+                horiz = "left" if vx < 0 else "right"
+                self.move_dir = vert + "-" + horiz
+            elif vx:
+                self.move_dir = "left" if vx < 0 else "right"
+            else:
+                self.move_dir = "up" if vy < 0 else "down"
         if moved:
             self.walk_anim += dt * 10
             self.anim_frame = int(self.walk_anim) % 4
         else:
             self.anim_frame = 0
+            # standing still: keep facing, throw along the facing direction
+            self.move_dir = self.dir
 
     def draw(self, surface, bank, cam_x=0, cam_y=0):
         now = pygame.time.get_ticks()
@@ -290,24 +322,56 @@ class Poacher(Entity):
         # chasing is computed relative to the hero's ACTUAL pace (terrain
         # penalties included), so a chasing poacher is always a little
         # slower than the hero — even while he wades or trudges
+        melee = self.weapon != self.WEAPON_RIFLE
         if spotted:
-            speed = self._hero_speed(player) * CHASE_SPEED_FRACTION
-            tx, ty = px, py
-            # melee poachers never crowd the hero's tile: they hold a
-            # standoff just outside his body and swing from there, so the
-            # two sprites never overlap while attacking. The attack window
-            # is a little wider than the chase radius so a melee foe closing
-            # on the hero stops and swings instead of stepping into him.
-            if self.weapon == self.WEAPON_MACHETE and \
-                    dist < MELEE_ATTACK_RANGE:
-                self.state = "attack"
-                if abs(px - mx) >= abs(py - my):
-                    self.dir = "right" if px > mx else "left"
-                else:
-                    self.dir = "down" if py > my else "up"
-                self.anim += dt * 8
-                self.anim_frame = int(self.anim) % 3  # swing cycle
-                return
+            if melee:
+                # melee foes charge at half the hero's walking pace — slower
+                # than the ranged rifle foes they escort — so a determined
+                # hero always outpaces a machete charge
+                speed = MELEE_CHASE_SPEED
+                # The attack window is wider than the chase standoff: a foe
+                # hovering at the standoff distance still attacks (instead of
+                # getting stuck just out of range), and once the hero drifts
+                # inside the window the foe plants and swings instead of
+                # circling him.
+                if dist < MELEE_ATTACK_WINDOW:
+                    self.state = "attack"
+                    if abs(px - mx) >= abs(py - my):
+                        self.dir = "right" if px > mx else "left"
+                    else:
+                        self.dir = "down" if py > my else "up"
+                    self.anim += dt * 8
+                    self.anim_frame = int(self.anim) % 3  # swing cycle
+                    return
+                # Outside the swing window a melee foe steers to the nearest
+                # OPEN tile beside the hero instead of straight at his
+                # center: the direct approach gets wedged against the hero's
+                # body rect (an extra solid below), which is how a foe could
+                # hover diagonally from him forever without ever closing into
+                # the window. Snapping to a tile center adjacent to the hero's
+                # tile gives a clear path that actually lands inside the swing
+                # window.
+                hx_tile = px // SPRITE_SIZE
+                hy_tile = py // SPRITE_SIZE
+                best = None
+                for oy in (-1, 0, 1):
+                    for ox in (-1, 0, 1):
+                        if ox == 0 and oy == 0:
+                            continue
+                        nty, ntx = hy_tile + oy, hx_tile + ox
+                        n = tile_rect(nty, ntx)
+                        if blocks_tile(n, grid):
+                            continue
+                        cx = n.centerx
+                        cy = n.centery
+                        d2 = (cx - mx) ** 2 + (cy - my) ** 2
+                        if best is None or d2 < best[0]:
+                            best = (d2, cx, cy)
+                if best is not None:
+                    tx, ty = best[1], best[2]
+            else:
+                speed = self._hero_speed(player) * CHASE_SPEED_FRACTION
+                tx, ty = px, py
         else:
             speed = ENEMY_PATROL_SPEED
             if now > self.wander_until:
@@ -452,8 +516,10 @@ class Bullet(pygame.sprite.Sprite):
 
 class Coconut(pygame.sprite.Sprite):
     """A thrown coconut projectile (Zelda-style attack). Flies straight in
-    the direction the hero was facing; damages the first poacher it hits and
-    is consumed by walls or when its range runs out."""
+    the direction the hero is throwing — one of the 4 cardinal directions,
+    or a diagonal (up-left/up-right/down-left/down-right) when he moves
+    diagonally; damages the first poacher it hits and is consumed by walls or
+    when its range runs out."""
 
     SPEED = 18.0  # tiles per second (3x the original 6)
     RANGE_TILES = 15  # maximum flight distance in tiles
@@ -476,7 +542,10 @@ class Coconut(pygame.sprite.Sprite):
         # sub-tile offset left over from integer pixel stepping
         self._rem_x = 0.0
         self._rem_y = 0.0
-        vx, vy = DIR_VECTORS[direction]
+        if direction in DIAG_DIR_VECTORS:
+            vx, vy = DIAG_DIR_VECTORS[direction]
+        else:
+            vx, vy = DIR_VECTORS[direction]
         self._vx = vx * self.SPEED * SPRITE_SIZE
         self._vy = vy * self.SPEED * SPRITE_SIZE
         self.spin = 0.0
@@ -503,10 +572,19 @@ class Coconut(pygame.sprite.Sprite):
                 return False
             self.rect = new
             # track exact flight distance from the rect's real position
-            # (sub-pixel remainders included) against the launch origin
-            travelled = (abs(self.rect.centerx - self._start_x)
-                         + abs(self.rect.centery - self._start_y)) / SPRITE_SIZE
-            if travelled >= self.RANGE_TILES:
+            # (sub-pixel remainders included) against the launch origin.
+            # Cardinal throws use the taxicab distance (unchanged); diagonal
+            # throws use Euclidean distance, capped slightly short of the
+            # cardinals so the throw stays balanced across all 8 directions.
+            ox = self.rect.centerx - self._start_x
+            oy = self.rect.centery - self._start_y
+            if self.direction in DIAG_DIR_VECTORS:
+                travelled = math.sqrt(ox * ox + oy * oy) / SPRITE_SIZE
+                limit = self.RANGE_TILES * COCONUT_DIAG_RANGE
+            else:
+                travelled = (abs(ox) + abs(oy)) / SPRITE_SIZE
+                limit = self.RANGE_TILES
+            if travelled >= limit:
                 # ran out of range: the coconut falls out of the air
                 self.dead = True
                 return False

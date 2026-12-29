@@ -19,8 +19,11 @@ BASE_SPEED = 4.0            # tiles/sec: the monkey's walking speed
 # determined player can always outrun the poachers; PLAYER_MIN_SPEED below
 # keeps that true even while he wades or trudges through soft ground
 PLAYER_SPEED = 1.125 * BASE_SPEED * TILE * SCALE  # px/sec (4.5 tiles/sec)
-ENEMY_PATROL_SPEED = 0.5 * BASE_SPEED * TILE * SCALE   # half speed while wandering
-ENEMY_CHASE_SPEED = 0.75 * BASE_SPEED * TILE * SCALE    # 3/4 speed when chasing
+# melee foes are slower than ranged ones on foot: a 1/3-pace wander and a
+# 1/2-pace charge, so a machete poacher is never quicker than a rifle foe
+ENEMY_PATROL_SPEED = (1 / 3) * BASE_SPEED * TILE * SCALE  # wandering pace
+MELEE_CHASE_SPEED = 0.5 * BASE_SPEED * TILE * SCALE       # charge-in pace
+ENEMY_CHASE_SPEED = 0.75 * BASE_SPEED * TILE * SCALE      # reference (ranged)
 ANIMAL_SPEED = 0.25 * BASE_SPEED * TILE * SCALE        # slow, harmless critters
 # chasing is computed RELATIVE to the hero's CURRENT speed (see Poacher
 # .update): a chasing poacher always moves at this fraction of wherever the
@@ -44,6 +47,15 @@ BULLET_RANGE_TILES = 6.5   # bullets fall short of the rifle sightline
 # least REACH px between their centers and swing, instead of walking into
 # his tile and overlapping his sprite.
 ENEMY_ATTACK_REACH = TILE * SCALE + 8      # one tile + a hair of margin
+# Swing window (center-to-center px) a melee foe holds a hero inside while
+# attacking. It is a little wider than the chase standoff
+# (MELEE_ATTACK_RANGE = ENEMY_ATTACK_REACH + half a sprite = 80px), so a
+# foe that has closed to the standoff distance still counts as attacking
+# and lands a blow instead of hovering forever at chase distance without
+# ever striking (the old strike reach was smaller than the standoff, which
+# is exactly how foes got "stuck" without attacking). The game's melee
+# strike check uses this SAME radius (see MELEE_STRIKE_REACH).
+MELEE_ATTACK_WINDOW = ENEMY_ATTACK_REACH + TILE * SCALE // 2 + 4  # 84px
 
 # --- Base palette ---
 BLACK       = (11, 15, 22)

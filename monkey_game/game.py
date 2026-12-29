@@ -20,7 +20,7 @@ from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
 # the static pre-rendered ground layer)
 ANIMATED_TILES = frozenset({_WATER_ID, _LAVA_ID, _FIRE_ID})
 from .entities import Monkey, Poacher, Pickup, Animal, Coconut, SPRITE_SIZE, tile_rect
-from .config import ENEMY_ATTACK_REACH
+from .config import MELEE_ATTACK_WINDOW
 
 # Only poachers within this many pixels of the hero are updated per frame.
 # The rest keep their last pose until the hero approaches them. Distant
@@ -31,9 +31,11 @@ from .config import ENEMY_ATTACK_REACH
 # on the hero while asleep.
 ACTIVE_ENEMY_RANGE = 12 * SPRITE_SIZE
 
-# melee strike reach: the standoff distance at which a machete poacher's
-# swing lands (center-to-center), a hair beyond the sprite overlap
-MELEE_STRIKE_REACH = ENEMY_ATTACK_REACH + 6
+# melee strike reach: the distance at which a machete poacher's swing lands
+# (center-to-center). It is the SAME radius the foe's AI uses to enter its
+# attack pose (MELEE_ATTACK_WINDOW), so a foe that has stopped to swing can
+# always connect — no more foes wedged at chase distance without attacking.
+MELEE_STRIKE_REACH = MELEE_ATTACK_WINDOW
 
 # follower-trail sampling: a new trail point is only appended once the hero
 # has walked this many pixels, and the deque keeps a bounded number of them.
@@ -538,14 +540,15 @@ class Game:
                 self.show_message("Ouch! Hazard damage!", 900)
 
     def throw_coconut(self):
-        """Spawn a coconut projectile in the direction the hero faces.
-        Rate-limited by a cooldown."""
+        """Spawn a coconut projectile in the direction the hero is moving —
+        diagonally when he holds two movement keys, otherwise along his
+        facing direction. Rate-limited by a cooldown."""
         now = pygame.time.get_ticks()
         if now - self.last_coconut < 175:
             return
         self.last_coconut = now
         ty, tx = self.player.tile_pos
-        c = Coconut(self, ty, tx, self.player.dir)
+        c = Coconut(self, ty, tx, self.player.move_dir)
         self.coconuts.append(c)
 
     def coconut_damage(self):

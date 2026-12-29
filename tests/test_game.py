@@ -284,6 +284,43 @@ def main():
         "chasing enemy did not move toward the player"
     print(f"enemy chase: OK ({moved}px toward player)")
 
+    # --- 4b-2. diagonal approach: a melee foe wedged diagonally from the
+    #     hero (the classic "stuck without attacking" bug) must still close
+    #     into its swing window and attack within a couple of seconds.
+    import math as _math
+    from monkey_game.config import MELEE_ATTACK_WINDOW
+    g3b = Game(screen, map_seed=4242)
+    g3b.new_game()
+    # find an open tile whose diagonal neighbor is also open (2x2 open block)
+    diag_spot = None
+    for ty in range(1, g3b.level_h - 2):
+        for tx in range(1, g3b.level_w - 2):
+            if all(g3b.grid[ty + dy][tx + dx] not in SOLID_TILES
+                   for dy in (0, 1) for dx in (0, 1)):
+                diag_spot = (ty, tx)
+                break
+        if diag_spot:
+            break
+    assert diag_spot is not None, "level has no open 2x2 block"
+    ty, tx = diag_spot
+    # hero on the lower-left tile, foe diagonally up-right: the direct
+    # approach is blocked by the hero's body, which used to wedge the foe
+    # (rect.center is (x, y) but tile_pos is (row, col))
+    g3b.player.rect.center = (tx * SPRITE_SIZE + SPRITE_SIZE // 2,
+                              ty * SPRITE_SIZE + SPRITE_SIZE // 2)
+    foe3 = next(p for p in g3b.poachers if p.weapon == Poacher.WEAPON_MACHETE)
+    foe3.rect.center = ((tx + 1) * SPRITE_SIZE + SPRITE_SIZE // 2,
+                        (ty + 1) * SPRITE_SIZE + SPRITE_SIZE // 2)
+    attacked = False
+    for _ in range(120):  # 2 simulated seconds
+        foe3.update(1 / 60, g3b.player.rect, g3b.grid,
+                    pygame.time.get_ticks(), g3b.player)
+        if foe3.state == "attack":
+            attacked = True
+            break
+    assert attacked, "melee foe stuck diagonally never reached its swing window"
+    print("diagonal approach: OK (wedged foe closes into its swing window)")
+
     # --- 4c. enemies move inside the REAL game loop (update_playing must
     #     drive them, not just direct calls) and contact starts a battle.
     #     A wandering enemy can be corridor-constrained, so check that SOME
@@ -554,9 +591,18 @@ def main():
         for _d in ("up", "down", "left", "right"):
             assert (_d, 3) in _fam["frames"], "family walk cycle lost frame 3"
     from monkey_game.entities import PLAYER_SPEED, ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED
-    # movement speeds are consistent: player is the fastest, chase > patrol
+    from monkey_game.config import MELEE_CHASE_SPEED, BASE_SPEED, TILE, SCALE
+    # movement speeds are consistent: player is the fastest; melee foes
+    # charge at half pace and wander at a third pace, both slower than the
+    # ranged reference chase speed (3/4 pace)
     assert PLAYER_SPEED > ENEMY_CHASE_SPEED > ENEMY_PATROL_SPEED > 0, \
         "movement speeds should be ordered player > chase > patrol"
+    assert MELEE_CHASE_SPEED == 0.5 * BASE_SPEED * TILE * SCALE, \
+        "melee foes should charge at half pace"
+    assert MELEE_CHASE_SPEED < ENEMY_CHASE_SPEED, \
+        "melee foes should charge slower than ranged foes"
+    assert ENEMY_PATROL_SPEED == (1 / 3) * BASE_SPEED * TILE * SCALE, \
+        "melee foes should wander at a third pace"
     print(f"tall walk-behind structures: OK; speeds consistent: OK; monkey sprite {monkey_surf.get_width()}x{monkey_surf.get_height()}")
 
     # cages are NOT solid: the player can walk over them to free family.
@@ -683,6 +729,7 @@ def main():
     g4.player.rect.center = ((hero_tile[1] * SPRITE_SIZE + SPRITE_SIZE // 2),
                              (hero_tile[0] * SPRITE_SIZE + SPRITE_SIZE // 2))
     g4.player.dir = facing
+    g4.player.move_dir = facing
     n_before = len(g4.poachers)
 
     def throw_and_wait():
@@ -712,6 +759,7 @@ def main():
     g4.player.rect.center = ((hero_tile[1] * SPRITE_SIZE + SPRITE_SIZE // 2),
                              (hero_tile[0] * SPRITE_SIZE + SPRITE_SIZE // 2))
     g4.player.dir = facing
+    g4.player.move_dir = facing
     landed = throw_and_wait()
     assert landed and foe.dead, "melee poacher should die on the 2nd hit"
     assert len(g4.poachers) == n_before - 1, "defeated poacher not removed"
@@ -834,6 +882,63 @@ def main():
             break
     assert flight, "no open corridor found for coconut range test"
     print("coconut speed + range: OK (18 tiles/s, dies after 15 tiles)")
+
+    # --- 7c. diagonal coconut attack: moving diagonally (two movement keys)
+    #     throws a coconut along the actual movement direction ---
+    g7 = Game(screen, map_seed=4242)
+    g7.new_game()
+    g7.state = "playing"
+    # stand the hero somewhere with open space around him
+    found = None
+    for ty in range(1, g7.level_h - 1):
+        for tx in range(1, g7.level_w - 1):
+            if all(g7.grid[ty + dy][tx + dx] not in SOLID_TILES
+                   for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
+                found = (ty, tx)
+                break
+        if found:
+            break
+    assert found is not None, "no open 3x3 block for diagonal test"
+    ty, tx = found
+    g7.player.rect.center = (tx * SPRITE_SIZE + SPRITE_SIZE // 2,
+                             ty * SPRITE_SIZE + SPRITE_SIZE // 2)
+    # walk the hero diagonally (down-right) for a few frames
+    class _DiagKeys:
+        def __init__(self, keys):
+            self._keys = set(keys)
+        def __getitem__(self, k):
+            return k in self._keys
+    g7.player.update(1 / 60, _DiagKeys({pygame.K_DOWN, pygame.K_RIGHT}),
+                     g7.grid, g7.solid_objects)
+    assert g7.player.move_dir == "down-right", \
+        f"diagonal move_dir expected 'down-right', got {g7.player.move_dir}"
+    g7.last_coconut = -10_000
+    g7.throw_coconut()
+    assert len(g7.coconuts) == 1, "diagonal coconut was not thrown"
+    c = g7.coconuts[0]
+    assert c.direction == "down-right", \
+        f"coconut direction should be 'down-right', got {c.direction}"
+    # the coconut flies with equal x and y velocity components
+    from monkey_game.entities import DIAG_DIR_VECTORS
+    vx, vy = DIAG_DIR_VECTORS["down-right"]
+    assert abs(c._vx - vx * Coconut.SPEED * SPRITE_SIZE) < 1e-6
+    assert abs(c._vy - vy * Coconut.SPEED * SPRITE_SIZE) < 1e-6
+    # and it flies diagonally: both axis components move from its launch
+    # center over time (the launch center is the hero's rect center, which
+    # the hero's own diagonal walk shifted off the tile center)
+    ox, oy = c._start_x, c._start_y
+    c.update(1 / 60, g7.grid)
+    assert abs(c.rect.centerx - ox) > 1 and abs(c.rect.centery - oy) > 1, \
+        "diagonal coconut should move on both axes"
+    # standing still throws along the facing direction (cardinal)
+    g7.player.dir = "left"
+    g7.player.update(1 / 60, _DiagKeys(set()), g7.grid, g7.solid_objects)
+    assert g7.player.move_dir == "left"
+    g7.last_coconut = -10_000
+    g7.throw_coconut()
+    assert g7.coconuts[-1].direction == "left", \
+        "standing throw should follow the facing direction"
+    print("diagonal coconut: OK (diagonal movement throws diagonally)")
 
     # --- 8. full playthrough simulation: clear all 5 levels ---
     # win condition per level: defeat the boss + rescue 2 family members
