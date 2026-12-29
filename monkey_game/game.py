@@ -186,7 +186,7 @@ class Game:
         self._hud_name_lvl = None
         self._msg_txt = None
         self._msg_str = None
-        # partial-heart caches: fill fraction -> darkened heart surface
+        # partial-heart caches: fill fraction -> scaled-down heart surface
         self._heart_part_cache = {}
 
     # ------------------------------------------------------------------
@@ -1015,28 +1015,54 @@ class Game:
         hud = self._hud_chrome()
 
         # --- hearts row (left side) ---
-        hearts = self.player.hearts
+        # 1 heart = 4 HP, rendered as a packed group of heart slots so any
+        # HP value shows exactly: full heart per 4 HP, half heart per 2 HP,
+        # quarter heart per 1 HP, and dimmed empty slots for the remainder
+        # (e.g. 6 HP -> full + half; 10 HP -> two fulls + half).
+        hearts = self.player.hearts          # hp / 4.0
+        fulls = int(hearts)                  # complete hearts
+        rem4 = self.player.hp % 4            # leftover HP in the partial heart
         heart, heart_empty = self._heart_big
         hw = heart.get_width()
         hh = heart.get_height()
         heart_y = (HUD_ROWS * SPRITE_SIZE // 2) - (hh // 2)
-        for i in range(5):
-            frac = max(0.0, min(1.0, hearts - i))
-            x = 12 + i * (hw + 8)
+        slots = []
+        for _ in range(fulls):
+            slots.append(1.0)
+        if rem4 == 3:
+            # 3 HP = half of the next heart + a quarter of the one after;
+            # show the half heart first, then the quarter (left to right)
+            slots += [0.5, 0.25]
+        elif rem4 == 2:
+            slots.append(0.5)       # half heart
+        elif rem4 == 1:
+            slots.append(0.25)      # quarter heart
+        if not slots:
+            slots.append(0.0)       # 0 HP: show one empty heart slot
+        for s_i, frac in enumerate(slots):
+            x = 12 + s_i * (hw + 8)
             if frac >= 1:
                 hud.blit(heart, (x, heart_y))
             elif frac > 0:
-                # partial hearts are cached per fill fraction: the common
-                # full-health state reuses one surface instead of building a
-                # mask + copy for each heart every frame
+                # partial hearts are cached per fill fraction (only 0.25 and
+                # 0.5 ever occur), so each state builds its scaled surface
+                # once instead of re-scaling for every heart every frame
                 frac_key = round(frac, 2)
                 partial = self._heart_part_cache.get(frac_key)
                 if partial is None:
-                    partial = heart.copy()
-                    mw = max(1, int(hw * frac))
-                    mask = pygame.Surface((mw, hh), pygame.SRCALPHA)
-                    mask.fill((255, 255, 255, 255))
-                    partial.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+                    # a proportionally smaller heart: crop the full heart to
+                    # its opaque bounding box, scale it down by the fill
+                    # fraction, and centre it in the slot so a half heart
+                    # reads as a visibly smaller heart (a left-column crop
+                    # would instead look like a heart sliced in half)
+                    bbox = heart.get_bounding_rect()
+                    cropped = heart.subsurface(bbox)
+                    cw = max(1, int(round(cropped.get_width() * frac)))
+                    ch = max(1, int(round(cropped.get_height() * frac)))
+                    scaled = pygame.transform.smoothscale(cropped, (cw, ch))
+                    partial = pygame.Surface((hw, hh), pygame.SRCALPHA)
+                    partial.blit(scaled, (bbox[0],
+                                          bbox[1] + (bbox[3] - scaled.get_height()) // 2))
                     self._heart_part_cache[frac_key] = partial
                 hud.blit(partial, (x, heart_y))
             else:
@@ -1044,6 +1070,11 @@ class Game:
 
         # --- level name + stats (right of hearts) ---
         lvl = story.LEVELS[self.level_index]
+        # the hearts row never draws more than 5 full hearts (healing caps
+        # at the level's base max; over-heal headroom only appears after a
+        # full-health heart, which fills to a whole number of hearts), and
+        # empty partial slots are skipped, so the stats block sits after the
+        # widest case
         stats_x = 12 + 5 * (hw + 8) + 16
         # level name in gold, small caps (re-rendered only when the level
         # changes instead of once per frame)
