@@ -244,6 +244,42 @@ def tall_id(height, kind=0, width=1):
     return (TALL_BASE + height * TALL_KIND_STEP
             + kind * TALL_WIDTH_STEP + width)
 
+
+# Pre-computed lookup table for the tall-structure decoders. The per-frame
+# structure passes call tall_height()/tall_type() thousands of times per
+# frame (once per visible tile), and function calls dominate that cost; the
+# tables make every decode a single indexed C-level lookup instead.
+_TALL_HEIGHT_TABLE = [0] * REGION_DECOR_BASE
+_TALL_WIDTH_TABLE = [0] * REGION_DECOR_BASE
+_TALL_TYPE_TABLE = [-1] * REGION_DECOR_BASE
+for _tid in range(TALL_BASE, REGION_DECOR_BASE):
+    _h = (_tid - TALL_BASE) // TALL_KIND_STEP
+    _TALL_HEIGHT_TABLE[_tid] = _h
+    _TALL_WIDTH_TABLE[_tid] = ((_tid - TALL_BASE) % TALL_KIND_STEP) // TALL_WIDTH_STEP
+    _TALL_TYPE_TABLE[_tid] = ((_tid - TALL_BASE) % TALL_KIND_STEP) % TALL_WIDTH_STEP
+
+
+def tall_height(decor_id):
+    """Height in tiles of a walk-behind structure decor id (0 if not tall).
+    Ids above the reserved tall band decode to 0 via the table."""
+    if decor_id < REGION_DECOR_BASE:
+        return _TALL_HEIGHT_TABLE[decor_id]
+    return 0
+
+
+def tall_width(decor_id):
+    """Width in tiles of a walk-behind structure decor id (0 if not tall)."""
+    if decor_id < REGION_DECOR_BASE:
+        return _TALL_WIDTH_TABLE[decor_id]
+    return 0
+
+
+def tall_type(decor_id):
+    """Structure kind (0 tree, 1 building, 2 cliff) or -1 if not tall."""
+    if decor_id < REGION_DECOR_BASE:
+        return _TALL_TYPE_TABLE[decor_id]
+    return -1
+
 # --- Lives ---
 # Lives the hero starts a new game with. Each death (HP reaching 0) costs
 # one life and revives him in place; running out on a death ends the run

@@ -44,7 +44,7 @@ from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
 from .config import (tall_height, tall_type, tall_width, SOLID_TILES,
-                     region_material, REGION_DECOR_BASE, REGIONS,
+                     region_material, TALL_BASE, REGION_DECOR_BASE, REGIONS,
                      WATER as _WATER_ID, LAVA as _LAVA_ID, FIRE as _FIRE_ID)
 
 # tiles whose art animates between two frames (redrawn per-frame on top of
@@ -202,6 +202,7 @@ class Game:
         self._ground = None          # pre-rendered whole-level ground layer
         self._ground_key = None
         self._hud_surf = None        # static HUD chrome (bar + fade)
+        self._hud_copy = None        # cached working copy of the chrome
         self._heart_big = None       # hearts scaled up (done once)
         self._backdrop_cache = {}    # theme name -> pre-rendered story backdrop
         self._title_layer = None      # pre-rendered static title-screen layers
@@ -225,6 +226,10 @@ class Game:
         self._hud_name_lvl = None
         self._msg_txt = None
         self._msg_str = None
+        self._msg_bg = None          # cached banner backing surface
+        self._msg_bg_str = None
+        self._portal_glow = None     # cached exit-portal glow surface
+        self._portal_glow_r = None
         # partial-heart caches: fill fraction -> scaled-down heart surface
         self._heart_part_cache = {}
 
@@ -816,6 +821,18 @@ class Game:
         if self._ground_key == key and self._ground is not None:
             return self._ground
         gw, gh = self.level_w * SPRITE_SIZE, self.level_h * SPRITE_SIZE
+        # Index the visible walk-behind structures while we are already
+        # iterating every tile: building this index in the ground pass
+        # removes a full-tile rescan (~1500 tiles) from each of the three
+        # per-frame structure passes (occlusion check, structure blits,
+        # portal culling), and lets the occlusion check consider only the
+        # few structures actually placed in the level.
+        self._tall_index = []
+        for ty in range(self.level_h):
+            for tx in range(self.level_w):
+                d = self.decor[ty][tx]
+                if TALL_BASE <= d < REGION_DECOR_BASE:
+                    self._tall_index.append((ty, tx, d))
         ground = pygame.Surface((gw, gh))
         for ty in range(self.level_h):
             for tx in range(self.level_w):
@@ -843,11 +860,13 @@ class Game:
         cam_x, cam_y = self.camera_offset()
         frame = (pygame.time.get_ticks() // 400) % 2
 
-        # visible tile range only (the level scrolls past the player)
-        ty0 = max(0, cam_y // SPRITE_SIZE)
-        ty1 = min(self.level_h - 1, (cam_y + SCREEN_H) // SPRITE_SIZE)
-        tx0 = max(0, cam_x // SPRITE_SIZE)
-        tx1 = min(self.level_w - 1, (cam_x + SCREEN_W) // SPRITE_SIZE)
+        # visible tile range only (the level scrolls past the player). A few
+        # tiles of margin are kept so decor (e.g. region markers, animated
+        # tiles) just off the edge is not popped mid-step.
+        ty0 = max(0, cam_y // SPRITE_SIZE - 1)
+        ty1 = min(self.level_h - 1, (cam_y + SCREEN_H) // SPRITE_SIZE + 1)
+        tx0 = max(0, cam_x // SPRITE_SIZE - 1)
+        tx1 = min(self.level_w - 1, (cam_x + SCREEN_W) // SPRITE_SIZE + 1)
 
         # ground + decorations: blit the visible window of the pre-rendered
         # whole-level ground layer (one blit instead of ~470 tile blits).
@@ -975,20 +994,22 @@ class Game:
             motes = [(rng.randrange(SCREEN_W), rng.randrange(SCREEN_H),
                       7.0 + rng.random() * 13.0, 5 + i % 7)
                      for i in range(24)]
-            self._atmo = (theme, motes)
+            t = THEMES[theme]
+            hi = t["detailHi"]
+            soft_hi = tuple(min(255, c + 40) for c in hi)
+            acc = t["accent"]
+            soft_acc = (min(255, int(acc[0] * 0.6 + soft_hi[0] * 0.4)),
+                        min(255, int(acc[1] * 0.6 + soft_hi[1] * 0.4)),
+                        min(255, int(acc[2] * 0.6 + soft_hi[2] * 0.4)))
+            self._atmo = (theme, motes, (soft_hi, soft_acc))
         motes = self._atmo[1]
         # mote colors are derived from each theme's own palette: a soft,
         # brightened detail highlight as the primary mote with a hint of the
         # theme accent, so the ambient layer matches the tiles, walls and
-        # props below it instead of clashing with them
-        t = THEMES[theme]
-        hi = t["detailHi"]
-        soft_hi = tuple(min(255, c + 40) for c in hi)
-        acc = t["accent"]
-        soft_acc = (min(255, int(acc[0] * 0.6 + soft_hi[0] * 0.4)),
-                    min(255, int(acc[1] * 0.6 + soft_hi[1] * 0.4)),
-                    min(255, int(acc[2] * 0.6 + soft_hi[2] * 0.4)))
-        colors = (soft_hi, soft_acc)
+        # props below it instead of clashing with them. The palette blend is
+        # theme-invariant, so it is cached with the motes instead of being
+        # recomputed from float tuples every frame.
+        colors = self._atmo[2]
         time = pygame.time.get_ticks() / 1000.0
         streaky = theme in ("volcano", "city")
         sin = _math.sin
@@ -1008,48 +1029,58 @@ class Game:
         """True when the hero overlaps the footprint of a walk-behind
         structure, i.e. he should be drawn BEFORE the structures so they
         cover him. Kept separate from the draw pass so the hero is blitted
-        exactly once instead of unconditionally plus again here."""
+        exactly once instead of unconditionally plus again here.
+
+        Works off the per-level tall-structure index (built with the ground
+        layer) instead of rescanning every visible tile, so the cost tracks
+        the number of placed structures, not the whole screen."""
         p = self.player.rect
-        for ty in range(ty0, ty1 + 1):
-            for tx in range(tx0, tx1 + 1):
-                d = self.decor[ty][tx]
-                hgt = tall_height(d)
-                if not hgt:
-                    continue
-                surf = self.bank.tall.get(
-                    (self.current_theme, tall_type(d), hgt, tall_width(d) or 1))
-                if surf is None:
-                    continue
-                left = tx * SPRITE_SIZE - cam_x - (surf.get_width() - SPRITE_SIZE) // 2
-                dy = ty * SPRITE_SIZE - cam_y
-                if (p.right > left and p.left < left + surf.get_width()
-                        and p.bottom > dy - surf.get_height()
-                        and p.top < dy + SPRITE_SIZE):
-                    return True
+        tall = self.bank.tall
+        for ty, tx, d in self._tall_index:
+            # art extends up to 5 tiles north and 1 tile each side of the
+            # base tile, so keep a matching margin when culling
+            if ty < ty0 - 5 or ty > ty1 or tx < tx0 - 1 or tx > tx1 + 1:
+                continue
+            hgt = tall_height(d)
+            surf = tall.get((self.current_theme, tall_type(d), hgt,
+                             tall_width(d) or 1))
+            if surf is None:
+                continue
+            left = tx * SPRITE_SIZE - cam_x - (surf.get_width() - SPRITE_SIZE) // 2
+            dy = ty * SPRITE_SIZE - cam_y
+            if (p.right > left and p.left < left + surf.get_width()
+                    and p.bottom > dy - surf.get_height()
+                    and p.top < dy + SPRITE_SIZE):
+                return True
         return False
 
     def _draw_tall_structures(self, screen, cam_x, cam_y, tx0, tx1, ty0, ty1):
         """Blit tall walk-behind structures over the actors. A structure's
         base sits on its wall tile; its art extends upward (north) by the
         encoded height and sideways by the encoded width, hiding anything
-        walking past. The base tile itself stays solid and visible."""
-        for ty in range(ty0, ty1 + 1):
-            for tx in range(tx0, tx1 + 1):
-                d = self.decor[ty][tx]
-                hgt = tall_height(d)
-                if not hgt:
-                    continue
-                kind = tall_type(d)
-                wid = tall_width(d) or 1
-                surf = self.bank.tall.get((self.current_theme, kind, hgt, wid))
-                if surf is None:
-                    continue
-                dx = tx * SPRITE_SIZE - cam_x
-                dy = ty * SPRITE_SIZE - cam_y  # base row top
-                # blit so the structure's bottom aligns with the base tile
-                # and it is centred on the base column
-                screen.blit(surf, (dx - (surf.get_width() - SPRITE_SIZE) // 2,
-                                   dy - (surf.get_height() - SPRITE_SIZE)))
+        walking past. The base tile itself stays solid and visible.
+
+        Structures are iterated from the per-level index (built with the
+        ground layer) instead of rescanning the whole visible tile grid:
+        only placed structures are considered, with a margin so art that
+        extends north/sideways of the viewport is still drawn."""
+        tall = self.bank.tall
+        for ty, tx, d in self._tall_index:
+            # art extends up to 5 tiles north and 1 tile each side of the
+            # base tile, so keep a matching margin when culling
+            if ty < ty0 - 5 or ty > ty1 or tx < tx0 - 1 or tx > tx1 + 1:
+                continue
+            hgt = tall_height(d)
+            wid = tall_width(d) or 1
+            surf = tall.get((self.current_theme, tall_type(d), hgt, wid))
+            if surf is None:
+                continue
+            dx = tx * SPRITE_SIZE - cam_x
+            dy = ty * SPRITE_SIZE - cam_y  # base row top
+            # blit so the structure's bottom aligns with the base tile
+            # and it is centred on the base column
+            screen.blit(surf, (dx - (surf.get_width() - SPRITE_SIZE) // 2,
+                               dy - (surf.get_height() - SPRITE_SIZE)))
         # The hero was already drawn by draw_playing before this pass unless
         # a structure covers him, so nothing more is needed here: an occluded
         # hero stays hidden behind the structure art, and a visible one was
@@ -1063,13 +1094,27 @@ class Game:
         import math as _math
         t = pygame.time.get_ticks() / 1000.0
         for rect in self.exits:
+            # skip portals fully outside the viewport: the glow ring is at
+            # most ~120px past the tile, so a generous margin still never
+            # clips a visible portal
+            if (rect.right < cam_x - 160 or rect.left > cam_x + SCREEN_W + 160
+                    or rect.bottom < cam_y - 160
+                    or rect.top > cam_y + SCREEN_H + 160):
+                continue
             # inflate slightly so the glow spills past the tiles
             cx = rect.centerx - cam_x
             cy = rect.centery - cam_y
             max_r = max(rect.w, rect.h) // 2 + 24
-            # outer glow rings (additive-ish colours) drawn straight onto
-            # the screen over a translucent fill (no per-frame surfaces)
-            glow = pygame.Surface((max_r * 2 + 8, max_r * 2 + 8), pygame.SRCALPHA)
+            # the glow surface is cached per portal size: only the ring
+            # radii pulse, so one translucent surface is rebuilt per frame
+            # at most once per distinct size instead of every frame
+            if (self._portal_glow is None
+                    or self._portal_glow_r != max_r):
+                self._portal_glow = pygame.Surface(
+                    (max_r * 2 + 8, max_r * 2 + 8), pygame.SRCALPHA)
+                self._portal_glow_r = max_r
+            glow = self._portal_glow
+            glow.fill((0, 0, 0, 0))
             for i, (r_frac, col) in enumerate((
                     (1.0, (60, 30, 90)), (0.8, (110, 74, 140)),
                     (0.6, (150, 110, 200)), (0.4, (200, 170, 240)))):
@@ -1107,7 +1152,20 @@ class Game:
                 alpha = int(110 * (1 - i / (hud_h / 4)))
                 pygame.draw.rect(hud, (11, 15, 22, alpha), (0, hud_h - 2 - i * 4, SCREEN_W, 4))
             self._hud_surf = hud
-        hud = self._hud_surf.copy()
+            # the copy the variable HUD parts are drawn onto is cached too:
+            # the variable parts only change when HP/lives/stats change, so
+            # one cached copy is restored per frame (a small transparent
+            # fill of the top band) instead of allocating and filling a fresh
+            # 1200x192 surface every frame
+            self._hud_copy = hud.copy()
+        hud = self._hud_copy
+        # the variable parts (hearts, level name, stats line) all live
+        # within the top band of the bar, so restoring the chrome only needs
+        # a small transparent fill of that band instead of a full copy: an
+        # SRCALPHA fill with a zero-alpha color is a fast memset, and it
+        # also wipes any stale pixels left by a previous (wider) hearts row
+        hud.fill((0, 0, 0, 0), (0, 0, SCREEN_W,
+                                min(SPRITE_SIZE * 2, hud.get_height())))
         if self._heart_big is None:
             self._heart_big = (pygame.transform.scale_by(self.bank.heart_full, 2),
                                pygame.transform.scale_by(self.bank.heart_empty, 2))
@@ -1207,10 +1265,18 @@ class Game:
             if self._msg_txt is None or self._msg_str != self.message:
                 self._msg_txt = self.body_font.render(self.message, True, (235, 235, 220))
                 self._msg_str = self.message
+                self._msg_bg = None   # backing rebuilds with the new text
             msg = self._msg_txt
-            bg = pygame.Surface((msg.get_width() + 16, msg.get_height() + 8))
-            bg.fill((11, 15, 22))
-            bg.set_alpha(210)
+            # the banner backing is cached with its text: the message only
+            # changes when a new message appears, so the surface is built
+            # once per message instead of allocated and filled every frame
+            if (self._msg_bg is None or self._msg_bg_str != self.message):
+                bg = pygame.Surface((msg.get_width() + 16, msg.get_height() + 8))
+                bg.fill((11, 15, 22))
+                bg.set_alpha(210)
+                self._msg_bg = bg
+                self._msg_bg_str = self.message
+            bg = self._msg_bg
             self.screen.blit(bg, (SCREEN_W // 2 - bg.get_width() // 2,
                                  SCREEN_H - bg.get_height() - 10))
             self.screen.blit(msg, (SCREEN_W // 2 - msg.get_width() // 2,
