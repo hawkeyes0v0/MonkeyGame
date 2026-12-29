@@ -125,7 +125,7 @@ class Monkey(Entity):
         self.freed = []          # list of family member ids rescued so far
         self.inv_until = 0
         self.walk_anim = 0.0
-        self.anim_frame = 0      # walk animation frame (0, 1, 2)
+        self.anim_frame = 0      # walk animation frame (0..3)
 
     @property
     def hearts(self):
@@ -169,7 +169,7 @@ class Monkey(Entity):
             moved = self.rect.topleft != before
         if moved:
             self.walk_anim += dt * 10
-            self.anim_frame = int(self.walk_anim) % 3
+            self.anim_frame = int(self.walk_anim) % 4
         else:
             self.anim_frame = 0
 
@@ -179,8 +179,9 @@ class Monkey(Entity):
             return  # blink while invulnerable
         surf = bank.monkey[(self.dir, self.anim_frame)]
         # 4x-pixel sprites are larger than the tile: centre on the entity.
-        # Frame 1/2 read as stride/bob: the bob frame is already 1px taller,
-        # the stride frame is lifted 1px so the feet visibly step.
+        # Frames 1-3 read as stride/bob/tail-flick: the bob frames are
+        # already taller (shifted down), the stride frame is lifted so the
+        # feet visibly step.
         lift = 1 if self.anim_frame == 1 else 0
         screen_rect = surf.get_rect(center=self.rect.center)
         surface.blit(surf, (screen_rect.x - cam_x,
@@ -222,7 +223,7 @@ class Poacher(Entity):
         self.wander_dir = self._rng.choice(list(DIR_VECTORS))
         self.wander_until = 0
         self.anim = self._rng.random() * 10
-        self.anim_frame = 0        # walk-cycle frame, 0 when standing still
+        self.anim_frame = 0        # walk-cycle frame (0..2), 0 when still
         # ranged attack bookkeeping
         self.next_shot = 0
         self.shot_cooldown = 1400 if not self.is_boss else 900  # ms between shots
@@ -362,10 +363,10 @@ class Poacher(Entity):
         if self.dead:
             return
         if self.is_boss:
-            surf = bank.boss[(self.dir, self.anim_frame)]
+            surf = bank.boss[(self.dir, self.anim_frame % 3)]
         else:
             surf = bank.poacher[self.theme_name][(self.weapon, self.dir,
-                                                  self.anim_frame)]
+                                                  self.anim_frame % 3)]
         lift = 1 if self.anim_frame in (1, 2) else 0
         screen_rect = surf.get_rect(center=self.rect.center)
         surface.blit(surf, (screen_rect.x - cam_x,

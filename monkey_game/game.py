@@ -743,9 +743,9 @@ class Game:
             pos = self.follower_positions.get(member)
             if pos is not None:
                 d = self.follower_dirs.get(member, "down")
-                f = int(self.follower_anim.get(member, 0.0)) % 3
+                f = int(self.follower_anim.get(member, 0.0)) % 4
                 surf = self.bank.family[member]["frames"][(d, f)]
-                # frame 1/2 read as stride/bob: lift the stride frame 1px
+                # frame 1 reads as a stride: lift it 1px so the feet step
                 lift = 1 if f == 1 else 0
                 screen.blit(surf, (int(pos.x) - surf.get_width() // 2 - cam_x,
                                   int(pos.y) - surf.get_height() // 2 - lift - cam_y))

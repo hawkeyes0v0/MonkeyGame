@@ -38,10 +38,30 @@ def hflip(surf):
 
 def _bob(surf):
     """1px body-bob variant: the same pose shifted down by one on-screen
-    pixel, used as frame 2 of the walk cycle."""
+    pixel, used as a walk-cycle frame."""
     out = pygame.Surface((surf.get_width(), surf.get_height() + 1),
                          pygame.SRCALPHA)
     out.blit(surf, (0, 1))
+    return out
+
+
+def _tail_wag(surf, amount):
+    """Shift the sprite's TAIL region sideways for a tail-flick pose frame.
+
+    Only pixels left of `cut_x` in the top `cut_y` rows move — for the
+    monkey grids that is exactly the tail arc plus a sliver of background
+    beside the torso, so the head, body and legs stay perfectly still while
+    the tail flicks. Fallback 4th frame for the top-facing direction, whose
+    grids carry no tail: the body still reads as shifting its weight.
+    """
+    w, h = surf.get_size()
+    out = surf.copy()
+    cut_x = int(w * 0.55)
+    cut_y = int(h * 0.62)
+    moved = out.subsurface(pygame.Rect(0, 0, cut_x, cut_y)).copy()
+    # erase the vacated left strip so the shifted pixels don't smear
+    pygame.draw.rect(moved, (0, 0, 0, 0), (0, 0, amount, cut_y))
+    out.blit(moved, (amount, 0))
     return out
 
 
@@ -251,10 +271,52 @@ MONKEY_DOWN_WALK = [
     "..........................",
 ]
 
+# 4th walk frame: a tail-flick pose. The tail is re-drawn flatter (swept
+# out behind) while the body, head and legs hold the bob pose, so the gait
+# reads as a living animal shifting its balance rather than a bouncing
+# rectangle. Char palette is identical to the standing grids.
+MONKEY_RIGHT_WALK2 = [
+    "..........................",
+    ".........DDDDD............",
+    "........DFFFFD.DD.........",
+    ".......DFFSSD.DFFD........",
+    ".......DFFSSD.DFFD........",
+    "........DFFD.DD...........",
+    ".......DFFFFFFD...........",
+    "....DD.DFFFFFFD...........",
+    "...DFF.DFFFFFFD...........",
+    "...DFF..DFFFFD............",
+    "...DFF..DFFFFD............",
+    "....DD..DFFFD.............",
+    "..DD....DFFFD.............",
+    ".D......DFF.DFD...........",
+    ".D......DD...DD...........",
+    "..........................",
+]
+
+MONKEY_DOWN_WALK2 = [
+    ".......DDDDDDD............",
+    "......DFFLDFFD............",
+    ".....DFFSSSSFD............",
+    ".....DFFSNNSFD............",
+    ".....DFFSSSSFD............",
+    "......DFFFFFFD............",
+    "....DFFFFFFFFFD...........",
+    "...DFFDFFFFDFFD...........",
+    "...DFF.DFFFD.FFD..........",
+    "....DD.DFFFD..DD..........",
+    ".......DFFFD..............",
+    "......DFDFDFF.............",
+    "......DD.DDD..............",
+    "..........................",
+    "..........................",
+    "..........................",
+]
+
 # grid-shape self-check: every direction grid is 16 rows of exactly 26 chars
 # (surf_from_grid trusts rows).
-for _g in (MONKEY_RIGHT, MONKEY_DOWN, MONKEY_UP,
-           MONKEY_RIGHT_WALK, MONKEY_DOWN_WALK):
+for _g in (MONKEY_RIGHT, MONKEY_DOWN, MONKEY_UP, MONKEY_RIGHT_WALK,
+           MONKEY_RIGHT_WALK2, MONKEY_DOWN_WALK, MONKEY_DOWN_WALK2):
     assert len(_g) == 16 and all(len(r) == 26 for r in _g), _g[0]
 
 # standing poacher (biped) used for enemies, recolored per theme.
@@ -1138,18 +1200,24 @@ class SpriteBank:
         }
         r_walk = surf_from_grid(MONKEY_RIGHT_WALK, m_cmap, s2)
         d_walk = surf_from_grid(MONKEY_DOWN_WALK, m_cmap, s2)
+        r_walk2 = surf_from_grid(MONKEY_RIGHT_WALK2, m_cmap, s2)
+        d_walk2 = surf_from_grid(MONKEY_DOWN_WALK2, m_cmap, s2)
         walk = {"right": r_walk, "down": d_walk}
-        # 3-frame walk cycle: frame 0 = standing pose, 1 = mid-stride legs,
-        # 2 = standing pose with a 1px body bob.
+        walk2 = {"right": r_walk2, "down": d_walk2}
+        # 4-frame walk cycle: 0 = standing pose, 1 = mid-stride legs,
+        # 2 = standing pose with a 1px body bob, 3 = tail-flick pose
+        # (bob + a flicked tail) so the gait reads as a living animal.
         self.monkey = {}
         for d, surf in base.items():
             self.monkey[(d, 0)] = surf
             self.monkey[(d, 1)] = walk[d] if d in walk else _bob(surf)
             self.monkey[(d, 2)] = _bob(surf)
+            self.monkey[(d, 3)] = walk2[d] if d in walk2 else _tail_wag(_bob(surf), 2)
         # left mirrors the right-facing frames
         self.monkey[("left", 0)] = hflip(self.monkey[("right", 0)])
         self.monkey[("left", 1)] = hflip(self.monkey[("right", 1)])
         self.monkey[("left", 2)] = _bob(hflip(base["right"]))
+        self.monkey[("left", 3)] = hflip(self.monkey[("right", 3)])
         # convenience: single standing surface per direction (cutscenes/HUD)
         self.monkey_standing = {d: self.monkey[(d, 0)]
                                 for d in ("up", "down", "left", "right")}
@@ -1174,14 +1242,22 @@ class SpriteBank:
                 "right": surf_from_grid(MONKEY_RIGHT_WALK, cmap, s2),
                 "down": surf_from_grid(MONKEY_DOWN_WALK, cmap, s2),
             }
+            fwalk2 = {
+                "right": surf_from_grid(MONKEY_RIGHT_WALK2, cmap, s2),
+                "down": surf_from_grid(MONKEY_DOWN_WALK2, cmap, s2),
+            }
             frames = {}
             for d, surf in base.items():
                 frames[(d, 0)] = surf
                 frames[(d, 1)] = fwalk[d] if d in fwalk else _bob(surf)
                 frames[(d, 2)] = _bob(surf)
+                # lifelike 4th frame: the tail flicks while the body bobs
+                frames[(d, 3)] = (fwalk2[d] if d in fwalk2
+                                  else _tail_wag(_bob(surf), 2))
             frames[("left", 0)] = hflip(frames[("right", 0)])
             frames[("left", 1)] = hflip(frames[("right", 1)])
             frames[("left", 2)] = _bob(hflip(base["right"]))
+            frames[("left", 3)] = hflip(frames[("right", 3)])
             self.family[name] = {
                 "frames": frames,
                 # standing pose per direction (cutscenes use this)
@@ -1259,8 +1335,9 @@ class SpriteBank:
                 for d in ("down", "up", "right", "left"):
                     surf = _compose_poacher(cloth, skin, skin_hi, weapon, d)
                     self.poacher[theme_name][(weapon, d, 0)] = surf
+                    # lifelike gait: step / bob / deep-bob weight shift
                     self.poacher[theme_name][(weapon, d, 1)] = _bob(surf)
-                    self.poacher[theme_name][(weapon, d, 2)] = _bob(surf)
+                    self.poacher[theme_name][(weapon, d, 2)] = _bob(_bob(surf))
 
         # --- boss sprite: larger than a poacher, dark coat + greatsword ---
         # same 3-frame walk-cycle convention as the poachers.
@@ -1282,8 +1359,9 @@ class SpriteBank:
             grid = boss_grids.get(d, right_rows if d != "left" else _flip_grid(right_rows))
             surf = surf_from_grid(grid, cmap, boss_scale)
             self.boss[(d, 0)] = surf
+            # lifelike gait: step / bob / deep-bob weight shift
             self.boss[(d, 1)] = _bob(surf)
-            self.boss[(d, 2)] = _bob(surf)
+            self.boss[(d, 2)] = _bob(_bob(surf))
 
         # --- walk-behind structures are built from each region's materials ---
         # keyed by (theme, kind, height, width): structures come in 1-3 tile

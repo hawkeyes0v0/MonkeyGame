@@ -525,6 +525,19 @@ def main():
         assert TALL_BEHIND not in SOLID_TILES, "walk-behind tiles must not be solid"
     # character sprites render at 4x the pixels (2x per dimension => 4x area)
     monkey_surf = g.bank.monkey_standing["down"]
+    # lifelike 4-frame walk cycle: every direction has frames 0..3, and the
+    # tail-flick frame (3) is a distinct pose from the bob frame (2)
+    for _d in ("up", "down", "left", "right"):
+        for _f in range(4):
+            _s = g.bank.monkey[(_d, _f)]
+            assert _s.get_width() == 78, f"monkey {_d}/{_f} lost its width"
+            assert _s.get_height() in (48, 49), f"monkey {_d}/{_f} lost its height"
+        assert pygame.image.tobytes(g.bank.monkey[(_d, 2)], "RGBA", True) != \
+            pygame.image.tobytes(g.bank.monkey[(_d, 3)], "RGBA", True), \
+            f"monkey {_d}: tail-flick frame identical to bob frame"
+    for _fam in g.bank.family.values():
+        for _d in ("up", "down", "left", "right"):
+            assert (_d, 3) in _fam["frames"], "family walk cycle lost frame 3"
     from monkey_game.entities import PLAYER_SPEED, ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED
     # movement speeds are consistent: player is the fastest, chase > patrol
     assert PLAYER_SPEED > ENEMY_CHASE_SPEED > ENEMY_PATROL_SPEED > 0, \
