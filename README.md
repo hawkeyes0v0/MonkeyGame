@@ -17,7 +17,10 @@ flagstones with cut-stone masonry, volcanic basalt with glowing lava seams,
 and city asphalt with lit concrete facades. Only the base block of tall
 structures (trees, buildings, cliffs) is solid — you can walk behind the tall
 part of the art. Chapter backdrops and drifting ambient particles use the same
-location palettes so each land reads as its own place. The monkey's walk cycle
+location palettes so each land reads as its own place. Tiles that border a
+different material also **blend their edges** — a soft dissolving band of the
+neighbour's color at the shared seam — so floors flow from one region into
+the next without hard rectangle edges. The monkey's walk cycle
 is four frames — standing, mid-stride, body-bob and a tail-flick pose — so the
 family moves with a lifelike, animal gait instead of a flat bounce.
 

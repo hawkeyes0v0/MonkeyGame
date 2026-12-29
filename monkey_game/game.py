@@ -660,7 +660,9 @@ class Game:
                 # yard, ...) tints the floor tiles inside the region
                 rmat = region_material(self.current_theme, d)
                 surf = tile_surface(self.bank, t, self.current_theme, 0,
-                                    tx, ty, region_mat=rmat)
+                                    tx, ty, region_mat=rmat,
+                                    edge_grid=self.grid,
+                                    edge_decor=self.decor)
                 ground.blit(surf, (tx * SPRITE_SIZE, ty * SPRITE_SIZE))
                 # region material markers are not sprite decorations
                 if d and d < REGION_DECOR_BASE:

@@ -1698,12 +1698,17 @@ POACHER_SKIN_LOCAL = (200, 168, 130)
 
 
 def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
-                 region_mat=None):
+                 region_mat=None, edge_grid=None, edge_decor=None):
     """Return a cached, region-specific tile with crisp pixel-art material detail.
 
     `region_mat` is the fill color of a themed sub-region (config.REGIONS):
     FLOOR tiles drawn with it use the region's ground material (e.g. swamp
     moss, crop-field dirt, bone-yard dust) instead of the theme's base floor.
+
+    `edge_grid`/`edge_decor` are the level's tile and decor grids. When
+    provided, tiles bordering a different material get soft transition
+    edges (their color dissolves into the neighbour's at the shared seam)
+    so floors flow from one tile/material into the next.
     """
     from .config import THEMES, FLOOR, WALL, WATER, SWAMP, SAND, MUD
     t = THEMES[theme_name]
@@ -1712,13 +1717,140 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
     variant = (tile_x * 17 + tile_y * 31) % 16
     animated = tile_id in (WATER, _LAVA_ID, _FIRE_ID)
     frame_key = frame % 2 if animated else 0
-    cache_key = (theme_name, tile_id, variant, frame_key, region_mat)
+    # Edge-blend variant: 1..15 when the tile borders a different material
+    # (corridor vs region, region vs region, soft vs firm ground), 0 for
+    # plain tiles. Edges of variant tiles are drawn with the neighbour's
+    # material so tiles dissolve into each other instead of hard-cutting.
+    evariant = 0
+    edge_key = ()
+    edges = ()
+    # the color this tile's body is painted with (for edge dissolving)
+    own_paint = region_mat if (tile_id == FLOOR and region_mat is not None) \
+        else {WATER: t["water"], SWAMP: (52, 74, 48),
+              SAND: (214, 186, 128), MUD: (104, 82, 56)}.get(tile_id,
+                                                             t["floor"])
+    if not animated:
+        from .config import (_MATS, REGIONS as _REGIONS,
+                             REGION_DECOR_BASE as _RDB, SOLID_TILES as _SOLID)
+
+        def _mat_of(d):
+            """Material color for a tile: region material or theme base."""
+            if d >= _RDB:
+                defs = _REGIONS.get(theme_name, [])
+                i = d - _RDB
+                if 0 <= i < len(defs):
+                    return _MATS.get(defs[i]["mat"])
+                return None
+            return t["floor"]
+
+        # (grid tile id, decor id) -> displayed material color, so soft
+        # ground drifts and hazards are matched by what is actually drawn
+        def _mat_of_tile(nt, nd):
+            if nt == FLOOR:
+                return _mat_of(nd)
+            if nt == WATER:
+                return _MATS.get("riverbed") or t["floor"]
+            if nt == SWAMP:
+                return _MATS.get("swamp") or t["floor"]
+            if nt == SAND:
+                return _MATS.get("sand") or t["floor"]
+            if nt == MUD:
+                return _MATS.get("mud") or t["floor"]
+            return None
+
+        def _soft_of(tile, d):
+            """Soft/slow material family ('sand'/'mud'/None) or None."""
+            if tile in (SWAMP, SAND, MUD):
+                return ("sand" if theme_name in ("village", "volcano")
+                        else "mud")
+            return None
+
+        self_mat = region_mat if (tile_id == FLOOR and region_mat is not None) \
+            else t["floor"]
+        self_soft = _soft_of(tile_id, None)
+        if edge_grid is not None:
+            # (side, neighbor material, neighbor soft family), side:
+            # 0=up 1=right 2=down 3=left
+            edges = []
+            for side, (ny, nx) in enumerate(((tile_y - 1, tile_x),
+                                             (tile_y, tile_x + 1),
+                                             (tile_y + 1, tile_x),
+                                             (tile_y, tile_x - 1))):
+                if not (0 <= ny < len(edge_grid)
+                        and 0 <= nx < len(edge_grid[ny])):
+                    continue
+                nt = edge_grid[ny][nx]
+                if nt in _SOLID:
+                    continue      # wall faces keep their own solid texture
+                nd = edge_decor[ny][nx]
+                nsoft = _soft_of(nt, nd)
+                if nt == tile_id and nsoft is None \
+                        and (nd >= _RDB) == (region_mat is not None):
+                    continue      # same tile and same region: no seam
+                nmat = _mat_of_tile(nt, nd)
+                # skip if the neighbor paints the same color as this tile
+                npaint = {WATER: t["water"], SWAMP: (52, 74, 48),
+                          SAND: (214, 186, 128),
+                          MUD: (104, 82, 56)}.get(nt, nmat)
+                if npaint is not None and npaint != own_paint:
+                    edges.append((side, npaint, nsoft))
+            # a third distinct material would need its own edge mask; rare
+            # in blob regions, so keep the two earliest edges only
+            edges = edges[:2]
+            edge_key = (self_mat, self_soft,
+                        tuple((s, c) for s, c, _ in edges))
+            if edges:
+                evariant = 1 + sum(1 << s for s, _, _ in edges)
+    cache_key = (theme_name, tile_id, variant, frame_key, region_mat,
+                 evariant, edge_key)
     cached = bank.tile_cache.get(cache_key)
     if cached is not None:
         return cached
     surf = pygame.Surface((size, size))
     theme_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(theme_name))
     rng = random.Random(theme_seed + tile_id * 7919 + variant * 104729 + frame_key * 31)
+
+    # --- Soft-edge transition painting -------------------------------------
+    # Tiles bordering a DIFFERENT material get their shared edge painted in
+    # a blend of the two materials, with a 2-step dissolve into the tile's
+    # own texture and a few speckles crossing the seam. The eye then reads
+    # one material flowing into the next instead of two hard rectangles
+    # butting together.
+    def _paint_edges(paint_surf, own_mat, self_is_soft, nedges):
+        """Draw blend bands along the blended edges of `paint_surf`.
+
+        `nedges` is the list of (side, neighbor_color, soft_family) tuples
+        recorded while computing the cache key; side 0=up 1=right 2=down
+        3=left. Returns nothing; the surface is modified in place.
+        """
+        band = s * 2          # outer band, mostly the neighbour's color
+        inner = s             # dissolve step toward the tile's own color
+        for side, ncol, nsoft in nedges:
+            # dissolve: neighbour color at the seam, then a 2:1 blend
+            # toward this tile's own material so the boundary is soft
+            blend = tuple((a * 2 + b) // 3 for a, b in zip(ncol, own_mat))
+            for frac, col in ((band, ncol), (inner, blend)):
+                if side == 0:
+                    rect = (0, 0, size, frac)
+                elif side == 1:
+                    rect = (size - frac, 0, frac, size)
+                elif side == 2:
+                    rect = (0, size - frac, size, frac)
+                else:
+                    rect = (0, 0, frac, size)
+                pygame.draw.rect(paint_surf, col, rect)
+            # ragged seam: notch the boundary line with alternating
+            # blend-colored tabs so it is not a straight rectangle edge
+            step = s * 2
+            horiz = side in (0, 2)
+            for i in range(0, size - step, step * 2):
+                col = ncol if (i // step) % 2 == 0 else blend
+                if horiz:
+                    y = band - s if side == 0 else size - band
+                    pygame.draw.rect(paint_surf, col, (i, y, step, s))
+                else:
+                    x = band - s if side == 3 else size - band
+                    pygame.draw.rect(paint_surf, col, (x, i, s, step))
 
     if tile_id == FLOOR and region_mat is not None:
         # themed sub-region ground: fill with the region material and add a
@@ -1740,6 +1872,8 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
         for _ in range(2):
             gx, gy = rng.randrange(1, size - s), rng.randrange(1, size - s)
             pygame.draw.rect(surf, dB, (gx, gy, s, s))
+        if edges:
+            _paint_edges(surf, region_mat, self_soft, edges)
         bank.tile_cache[cache_key] = surf
         return surf
 
@@ -1827,6 +1961,8 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
                                                          s, size))
             if variant % 5 == 2:
                 pygame.draw.rect(surf, dHi, (s * 2, size - s * 2, s, s // 2))
+        if edges:
+            _paint_edges(surf, t["floor"], self_soft, edges)
         bank.tile_cache[cache_key] = surf
         return surf
 
@@ -2001,11 +2137,16 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
             pygame.draw.rect(surf, light,
                              (rng.randrange(0, size - s), rng.randrange(0, size - s),
                               s, s // 2))
+        if edges:
+            # soft ground drifts blend into the surrounding floor
+            _paint_edges(surf, own_paint, self_soft, edges)
         bank.tile_cache[cache_key] = surf
         return surf
 
     # fallback floor
     surf.fill(t["floor"])
+    if edges:
+        _paint_edges(surf, t["floor"], self_soft, edges)
     bank.tile_cache[cache_key] = surf
     return surf
 

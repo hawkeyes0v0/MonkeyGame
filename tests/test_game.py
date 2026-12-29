@@ -819,6 +819,50 @@ def main():
         art_game._draw_story_backdrop(lvl["theme"])
     print("regional art rendering: OK (all five locations)")
 
+    # --- 9b. tiles blend their edges into different neighbours so the map
+    #     flows from one material into the next instead of hard-cutting ---
+    from monkey_game.sprites import tile_surface as _ts
+    from monkey_game.config import (_MATS, REGIONS as _REGS,
+                                    REGION_DECOR_BASE as _RDB)
+    _b = art_game.bank
+    _W, _H = 6, 4
+    _g = [[world.FLOOR] * _W for _ in range(_H)]
+    _d = [[0] * _W for _ in range(_H)]
+    for _y in range(_H):
+        for _x in range(_W // 2, _W):
+            _d[_y][_x] = _RDB + 0          # right half is region 0's ground
+    # a tile touching a DIFFERENT material must differ from an isolated one
+    seam = _ts(_b, world.FLOOR, "jungle", 0, _W // 2 - 1, 1,
+               edge_grid=_g, edge_decor=_d)
+    plain = _ts(_b, world.FLOOR, "jungle", 0, 0, 0)
+    assert seam.get_at((seam.get_width() - 2, seam.get_height() // 2)) != \
+        plain.get_at((plain.get_width() - 2, plain.get_height() // 2)), \
+        "corridor tile did not blend its edge toward the region material"
+    # the region tile blends back toward the corridor on its left edge
+    rmat = region_material("jungle", _d[1][_W // 2])
+    seam_r = _ts(_b, world.FLOOR, "jungle", 0, _W // 2, 1, region_mat=rmat,
+                 edge_grid=_g, edge_decor=_d)
+    assert seam_r.get_at((1, seam_r.get_height() // 2)) != \
+        seam_r.get_at((seam_r.get_width() // 2, seam_r.get_height() // 2)), \
+        "region tile did not blend its edge toward the corridor"
+    # interior tiles of the SAME material keep their plain texture (cache
+    # hit on the identical call, and no seam band painted)
+    interior = _ts(_b, world.FLOOR, "jungle", 0, 1, 1,
+                   edge_grid=_g, edge_decor=_d)
+    assert _ts(_b, world.FLOOR, "jungle", 0, 1, 1,
+               edge_grid=_g, edge_decor=_d) is interior, \
+        "edge-blend tile cache missed"
+    # soft-ground drifts also blend into their floor neighbors
+    _dg = [[world.FLOOR] * _W for _ in range(_H)]
+    _dd = [[0] * _W for _ in range(_H)]
+    _dg[1][2] = world.MUD
+    soft = _ts(_b, world.MUD, "jungle", 0, 2, 1, edge_grid=_dg,
+               edge_decor=_dd)
+    assert soft.get_at((soft.get_width() - 2, soft.get_height() // 2)) != \
+        soft.get_at((soft.get_width() // 2, soft.get_height() // 2)), \
+        "mud drift did not blend into the surrounding floor"
+    print("tile edge blending: OK (materials dissolve across seams)")
+
     # --- 10. victory cutscene: field reunion -> walk home -> THE END ---
     import pygame as _pg
     g2.cutscene_start = _pg.time.get_ticks() / 1000.0
