@@ -14,12 +14,28 @@ or south), so the five stages feel visibly different:
   city    — grid streets between skyscrapers, lamps, vans, manholes
 
 The spawn side and the far side of the map are large, enemy-free SAFE areas:
-the player spawns at the start and the exit portal sits in the end zone.
-Poachers (and one boss) spawn only in the middle band. Dead-end maze pockets
-branch off the corridor, and theme-appropriate damaging hazards (lava, fire,
-spikes) are placed only on tiles that cannot seal the corridor.
-Everything is generated deterministically from a seed so maps are stable
-between runs.
+the player spawns at the start, and the level's boss guards the end zone (the
+exit portal is NOT generated — it opens on the tile where the boss dies, see
+`game._spawn_portal`). Poachers spawn only in the middle band, always at least
+ENEMY_MIN_SPAWN_DIST from the spawn; so do the two family cages, which is what
+makes a rescue a real journey into the middle of the level. Dead-end maze
+pockets branch off the corridor, and theme-appropriate damaging hazards (lava,
+fire, spikes, thorns, frost) are placed only on tiles that cannot seal the
+corridor. Soft ground (water, swamp, sand, mud) is stamped onto the floor of
+regions whose material is soft, plus a few scattered drifts, so wading is a
+speed penalty rather than a wall.
+
+Generation order matters: the spine is carved, themed sub-regions claim their
+blobs, dead-end pockets and hazards are punched through them, tall walk-behind
+structures claim wall tiles, region materials and props are painted back on top,
+structure bases are restored, then soft ground is stamped onto whatever floor
+is left and entities are placed and the hard border applied. Every stage only
+ever overwrites walkable tiles or the tiles it owns, which is how cages,
+hazards and structure bases stay consistent with each other.
+
+Everything is generated deterministically from a seed, so maps are stable
+between runs — `level_dims` and `level_plan` are derived from the same mixes,
+which is why the tests can mirror `game.load_level`'s seeding.
 """
 
 import math

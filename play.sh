@@ -1,5 +1,5 @@
 #!/bin/sh
-# Monkey Family Rescue launcher for macOS and Linux.
+# Monkey Family United: The Moon Banana Quest launcher for macOS and Linux.
 # Works from any directory: resolves its own location, then hands off to play.py.
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$DIR" || exit 1
@@ -11,7 +11,7 @@ if command -v python >/dev/null 2>&1; then
     exec python "$DIR/play.py"
 fi
 
-echo "[MonkeyFamilyRescue] Python 3 not found."
+echo "[MonkeyGame] Python 3 not found."
 if command -v brew >/dev/null 2>&1; then
     echo "Install it with:  brew install python3"
 elif command -v apt-get >/dev/null 2>&1; then

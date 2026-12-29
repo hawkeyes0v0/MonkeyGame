@@ -1,9 +1,31 @@
 """Procedurally generated pixel-art sprites (EarthBound / SNES style).
 
-All sprites are defined as small character grids and converted to surfaces,
-so the game has zero external asset dependencies. The monkey hero and his
-family share the SAME realistic-monkey design (rounded head with ears,
-peach face, slim body); family members are recolored variants.
+All sprites are defined as small character grids (or, for the larger scenery
+and hazard tiles, as drawn polygons) and converted to surfaces, so the game
+has zero external asset dependencies.
+
+What lives here:
+
+- The monkey hero and his family share the SAME realistic-monkey design
+  (rounded head with ears, peach face, slim body); family members are
+  recolored variants. Each character gets a 4-frame walk cycle — standing,
+  mid-stride, body-bob and a tail-flick pose — plus the idle/throw poses.
+- Poachers per weapon (machete, rifle, boss), bullets, coconuts, pickups,
+  family cages and the exit portal.
+- Terrain tiles: every theme's floor, wall and hazard materials. Wall tiles
+  drop their rim on sides that border more wall and carry per-tile variety
+  (vines, notches, braces, banners, vents, windows) so a run of walls reads as
+  one feature; floor tiles blend a dissolving band of the neighbouring
+  material's color so regions flow into each other. Fire tiles draw layered
+  flame tongues that lean the tips in opposite directions between the two
+  animation frames.
+- Walk-behind structures (trees, buildings, cliffs) at 1-3 tiles wide and
+  2-5 tiles tall, keyed by (theme, kind, height, width).
+- A 5x5 PIXEL_FONT used for title-screen text; everything else uses the
+  pygame system font via `game._get_font`.
+
+`SpriteBank` pre-builds and caches the surfaces so a level never re-renders
+sprites it already has.
 """
 
 import pygame

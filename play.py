@@ -25,7 +25,7 @@ PYGAME_PKG = "pygame-ce"
 
 
 def say(msg: str) -> None:
-    print(f"[MonkeyFamilyRescue] {msg}")
+    print(f"[MonkeyGame] {msg}")
 
 
 def python_ok(version_info) -> bool:

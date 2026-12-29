@@ -1,4 +1,24 @@
-"""Game entities: the monkey hero, poachers, projectiles, pickups."""
+"""Game entities: the monkey hero, poachers, projectiles, pickups.
+
+- `Monkey`: the hero. 8-way movement (holding two movement keys records an
+  8-way `move_dir`, which is what makes diagonal coconut throws possible),
+  wall-sliding collision, soft-ground slowing, and `hurt`/`heal` with a
+  1-second invulnerability blink. He carries 20 max HP and the Banana Power
+  meter, which `Game.coconut_damage` turns into stronger coconuts.
+- `Poacher`: one class for all three threat levels, split by `weapon`.
+  Melee foes patrol slowly and chase at MELEE_CHASE_SPEED, swinging from a
+  standoff (MELEE_ATTACK_WINDOW, shared with the game's strike check) and
+  walking to the nearest open tile beside the hero when they cannot reach him
+  — that is what keeps a foe from wedging diagonally forever. Ranged foes see
+  twice as far but never charge: they plant, fire a `Bullet`, and resume
+  patrolling once the hero leaves the sightline. The boss wields both.
+- `Coconut` / `Bullet`: straight-line projectiles with a tile-based range cap
+  (diagonals capped slightly shorter than cardinals), consumed by walls or by
+  the first target they hit.
+- `Animal`: harmless themed critters that amble around; off-screen ones idle.
+
+`blocks_tile` is the single walkability test used by everything here.
+"""
 
 import math
 import random

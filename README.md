@@ -26,7 +26,11 @@ rim on those sides, and carries extra per-tile variety (vines, trunk
 notches, braces, banners, vents, extra windows), so a run of trees, masonry
 or facades flows together as one continuous feature. The monkey's walk cycle
 is four frames — standing, mid-stride, body-bob and a tail-flick pose — so the
-family moves with a lifelike, animal gait instead of a flat bounce.
+family moves with a lifelike, animal gait instead of a flat bounce. Fire
+hazard tiles are drawn the same way: four tapered flame tongues layered in
+black-body order (deep red mantle, orange body, yellow flame, white-hot core)
+over a charred bed of glowing embers, with the two animation frames leaning
+the tips in opposite directions so the fire actually flickers.
 
 # How to Start and Play the Game
 
@@ -80,7 +84,8 @@ no matter where the repo folder lives — they locate the repo themselves, e.g.
 2. Creates a private virtual environment `.venv/` inside the repo
    (gitignored — it never pollutes your system Python).
 3. Installs `pygame-ce` into it — prebuilt wheels, no compiler needed.
-4. Starts the game in a resizable, scaled window.
+4. Starts the game in a resizable, scaled 1200x816 window at 60 FPS
+   (25x17 tiles of 48 px, with a 2-row HUD band over the top).
 
 **Troubleshooting the launcher:**
 
@@ -108,11 +113,14 @@ python main.py        # use python3 on macOS/Linux
 3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
    level's boss** — only then does the exit portal appear, right where the boss
    fell. Step into the portal to travel to the next land.
-4. **Fight** with coconuts: **Z / X / Space** (short cooldown). Touching a
-   poacher hurts you, so keep your distance or lure them into hazards.
-5. **Watch your hearts** (top HUD, 1 heart = 4 HP; you have 5). Pick up
-   **bananas** (every 5th one heals 4 HP) and **hearts** (+8 HP). Press **R**
-   after a game over to return to the title and try again.
+4. **Fight** with coconuts: **Z / X / Space** (175 ms cooldown). Hold two
+   movement keys to throw **diagonally**. Touching a poacher hurts you, so
+   keep your distance or lure them into hazards.
+5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
+   quarters; you start with 5 hearts = 20 HP). Pick up **bananas** (every
+   5th one heals 4 HP and +1 Banana Power) and **hearts** (+8 HP; eaten at
+   full health they push you above max). Press **R** after a game over to
+   return to the title and try again.
 6. Rescued family members follow you single-file behind the monkey,
    EarthBound-style. Clear all **five lands** to see the ending.
 
@@ -147,7 +155,8 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 
 | Key | Action |
 |-----|--------|
-| Z / X / Space | Throw a coconut (fast ranged attack with 15-tile range; 1 damage — melee poachers take 2 hits, rifle poachers 3, bosses 4) |
+| Arrow keys / WASD | Move (8 directions — hold two movement keys to walk diagonally) |
+| Z / X / Space | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
 | Enter / Space (title, story) | Start game / continue past a story screen |
 | Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
 | R | After game over: return to the title screen and play again |
@@ -169,13 +178,16 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   234 → 293 tiles), so the later stages span far more screens.
 - The start and end safe areas of every level are large, **enemy-free zones**:
   you spawn in the start zone and the level's boss guards the end zone.
-- Each level has **exactly 2 family cages**, hidden along the trail.
+- Each level has **exactly 2 family cages**, hidden along the trail, plus a
+  handful of **poachers** (every fourth one carries a rifle), **8 bananas** and
+  **3 hearts**.
 - Every level has a few **wandering animals** that amble slowly around: birds,
   butterflies and frogs in the jungle; chickens, dogs and cats in the village;
   rats, bats and ghosts in the castle; lizards, salamanders and bats in the
   volcano; pigeons, rats and cats in the city.
-- **Damaging hazards** (lava, fire, spikes) dot the middle band of
-  each level — they hurt while you stand on them but never seal a corridor.
+- **Damaging hazards** (lava 6 HP, spikes 5, fire 4, thorns 2, frost 1) dot
+  the middle band of each level — they hurt while you stand on them but are
+  never placed so they could seal a corridor.
 - **Soft ground slows you down**: water, swamp, sand and mud tiles are all
   walkable, but your movement speed drops to 50% while you are standing on
   them. Swamp and mud pools sit inside the swamp regions, sand drifts along
@@ -197,12 +209,15 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   A cage is never placed on or beside a hazard, so every rescue approach is
   safe, and cages always spawn a good distance from the starting point —
   rescuing family is always a journey into the middle of the level.
-- Walk with **Arrow keys / WASD**. The monkey walks **faster than any
-  poacher** — even a chasing one, even when he is wading or trudging through
-  soft ground — so you can always break away. Melee poachers **swing from a
-  standoff** just outside your body instead of crowding your tile. Touch a
-  **golden cage** to rescue that family member — rescued family follow you
-  in a line, EarthBound-style.
+- Walk with **Arrow keys / WASD**. The monkey walks at **4.5 tiles/sec**,
+  **faster than any poacher** — a chasing foe moves at 75% of your *current*
+  speed, so he stays behind even while you wade or trudge through soft ground
+  (and even more so at the 50% melee charge pace), and you can always break
+  away. Melee poachers wander at a third of that pace, **swing from a standoff**
+  just outside your body instead of crowding your tile, and a foe that cannot
+  reach you walks to the nearest open tile beside you instead of wedging
+  diagonally against your body. Touch a **golden cage** to rescue that family
+  member — rescued family follow you in a line, EarthBound-style.
 - **Win condition per level: defeat the level's boss and rescue 2 family
   members.** The **exit portal opens on the tile where the boss dies** — and
   it only appears once both conditions are met, opening the way to the next
@@ -222,42 +237,105 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   of even the rifle sightline.
 - Every enemy has a **health bar** that appears above its head after the
   first hit. Durability scales with threat level: **machete** poachers fall
-  in **2 hits**, **rifle** poachers in **3**, and the **boss** soaks **4**
-  (each thrown coconut deals 1 damage).
+  to **2** coconut hits, **rifle** poachers to **3**, and the **boss** soaks
+  **4** (at base 1 damage per coconut).
 - Defeat poachers by **throwing coconuts** (Z/X/Space, 175 ms cooldown; the
-  coconut flies 3x faster than a walking pace and falls out of the air after
-  15 tiles) or by
-  luring them into hazards. Each kill grants +1 Banana Power.
-- **Banana Power**: every banana collected and every poacher beaten adds to
-  your Banana Power meter, and it **carries over between levels**. For every
-  10 points of Banana Power your coconuts deal 1.5x more damage.
-- **Bananas** heal every 5 collected; **hearts** restore 8 HP — and a heart
-  eaten at FULL health pushes you above max HP for the rest of that level.
-- Clear all five levels to trigger the victory cutscene: family reunion, the
-  walk home to the yurt, and **THE END**.
+  coconut flies at 18 tiles/sec and falls out of the air after 15 tiles —
+  diagonals are capped slightly shorter, at 95% of that range) or by luring
+  them into hazards. Every kill grants +1 Banana Power.
+- **Banana Power**: every banana collected and every poacher beaten adds +1 to
+  your Banana Power meter, and it **carries over between levels**. Each full
+  10 points makes your coconuts hit 1.5x harder, stacked multiplicatively
+  (10-19 power → 1.5 damage, 20-29 → 2.25, 30-39 → 3.375). Damage stays
+  fractional — enemy health is float-based — so a boosted hit really does
+  shave a partial pip off a 2-HP foe: at 10+ power rifle poachers die in 2
+  hits and the boss in 3.
+- **Bananas** heal 4 HP every 5 collected; **hearts** restore 8 HP — and a
+  heart eaten at FULL health pushes you above max HP for the rest of that
+  level (the extra headroom resets with the next level's fresh hero).
+- Clear all five levels to trigger the 17-second victory cutscene: a field
+  reunion (0-6 s), the family's walk home to the yurt (6-12 s), the gathering
+  and fade (12-17 s), then **THE END** — ENTER skips ahead and quits.
 
 ## Project layout
 
 ```
-main.py                  # entry point
+main.py                  # entry point (creates the resizable, scaled window)
+play.py / play.sh / play.bat   # cross-platform launchers: check Python,
+                         #   build a private .venv, install pygame-ce, run main.py
 monkey_game/
-  config.py              # display sizes, per-theme palettes, tile constants,
-                         #   hazard damage, walk-behind structure encoding
-  story.py               # the full storyline, level defs (names, themes, bosses)
-  sprites.py             # procedural pixel-art sprites + 5x5 pixel font
-  world.py               # deterministic level generator (weaving corridor,
-                         #   maze pockets, hazards, entity placement)
-  entities.py            # monkey hero, poachers (machete/rifle/boss), bullets,
-                         #   coconuts, pickups, animals
-  game.py                # game loop, states, title/story/HUD screens,
-                         #   combat, victory cutscene
+  config.py              # display sizes and 60 FPS target, movement speeds,
+                         #   enemy sight ranges, per-theme palettes, tile ids,
+                         #   hazard damage, soft-ground tiles, walk-behind
+                         #   structure encoding (height/kind/width), win rules
+  story.py               # the full storyline, level defs (names, themes,
+                         #   bosses, region clues), title-screen text
+  sprites.py             # procedural pixel-art sprites (hero/family walk
+                         #   cycle, poachers, tiles, fire, tall structures)
+                         #   + 5x5 pixel font for title text
+  world.py               # deterministic level generator (waypoint-trail
+                         #   corridor, maze pockets, soft ground, regions,
+                         #   hazards, cages/enemies/pickups/animals placement)
+  entities.py            # monkey hero (8-way movement, knockback, invulner-
+                         #   ability), poachers (machete/rifle/boss AI),
+                         #   bullets, coconuts, pickups, wandering animals
+  game.py                # game loop and states (title/story/playing/gameover/
+                         #   victory), combat, Banana Power, HUD, ending
+                         #   cutscenes, all render caching
 tests/
-  test_game.py           # headless tests: maps, movement, combat, playthrough,
-                         #   UI screens, victory cutscene
+  test_game.py           # headless tests: maps, movement, combat, AI,
+                         #   playthrough, UI screens, victory cutscene
 ```
+
+## Performance notes
+
+The game targets a steady 60 FPS (16.7 ms per frame) on a 1200x816 window,
+and a headless 200-frame run of the busiest level measures about
+**1.0-1.4 ms/frame**. The optimizations that get it there are all baked into
+the render path:
+
+- Each level's static ground is **pre-rendered once** into a single surface
+  (keyed by level, map seed and theme) and blitted as one camera-window
+  blit. Only animated tiles (water, lava, fire) are drawn per frame, and
+  their surfaces are cached per shimmer frame. The build costs 0.18-0.39 s
+  per level, so it runs during `load_level` — behind the level's story screen
+  — instead of hitching the first gameplay frame.
+- Only poachers within **12 tiles** of the hero are simulated per frame
+  (`ACTIVE_ENEMY_RANGE`); the far ones keep their last pose. No sightline
+  reaches past the visible screen, so update cost stays flat as levels grow.
+- **Off-screen poachers are culled** before drawing: a foe outside the camera
+  window skips both its sprite blit and its health-bar blit.
+- The hero is blitted **once per frame**: occlusion by a walk-behind
+  structure is resolved *before* the structure pass
+  (`Game._behind_structure`), so he is not drawn unconditionally and then
+  drawn again on top of the tall art.
+- Follower trails are sampled every 6 px of movement instead of every frame;
+  off-screen animals idle instead of running collision checks; HUD text and
+  partial hearts are re-rendered only when their value changes; and static
+  screens (title, story backdrops, victory cutscenes) pre-render their
+  unchanged layers.
+
+The one deliberate non-optimization: the HUD composites a **copy** of its
+translucent chrome each frame. Skipping the copy and drawing text straight
+onto the screen was measurably faster but visibly wrong — antialiased glyph
+edges blend against transparent black instead of the bar, so the text fringes.
+Correctness won there.
 
 ## Tests
 
+The suite is a single dependency-free script with no test framework — it runs
+headless, uses a fixed map seed so placement is deterministic, and ends by
+printing `ALL REMAKE TESTS PASSED`:
+
 ```bash
-SDL_VIDEODRIVER=dummy python3 tests/test_game.py
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tests/test_game.py
 ```
+
+It covers, per level: map shape and the 1.25x length growth, spawn/cage
+reachability and hazard-route protection, hazard and soft-ground tiles; then
+for gameplay: 8-way movement and wall sliding, camera scrolling, enemy patrol
+and chase, ranged foes holding ground, the melee swing window and the
+wedged-foe fix, the frozen-distant-enemy rule, cage rescue and the win
+condition, coconut cooldown / speed / range / diagonal throws, Banana Power
+scaling and carry-over, over-max hearts, a full five-level playthrough to the
+victory cutscene, and headless renders of every screen state.

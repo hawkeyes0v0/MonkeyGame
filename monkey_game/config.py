@@ -1,4 +1,26 @@
-"""Global configuration: display, per-theme palettes and tile constants."""
+"""Global configuration: display, per-theme palettes and tile constants.
+
+Everything the tuning of the game lives in one place so the numbers stay in
+proportion:
+
+- Display: 25x17 tiles of 16 px scaled 3x = a 1200x816 window at 60 FPS, with
+  a 2-row HUD band drawn over the top.
+- Movement: one BASE_SPEED drives every speed. The hero is 1.125x it; melee
+  foes wander at 1/3 and charge at 1/2; chasing is computed RELATIVE to the
+  hero's current speed (CHASE_SPEED_FRACTION) so he always outruns a foe even
+  while wading on soft ground.
+- Awareness: MELEE_SIGHT_RANGE for machete foes, RANGED_SIGHT_RANGE (twice as
+  far) for rifle foes, which hold their ground instead of charging.
+- Tiles: ids for floor/wall/water, hazards (with per-tile HP damage) and soft
+  ground (walkable at 50% speed). Walls are the only SOLID tiles, so cages
+  and water are walkable by design.
+- Walk-behind structures are encoded in a decor id as height + kind + width
+  (see tall_id/tall_height/tall_type/tall_width); only the base tile is solid
+  and the art covers walkable TALL_BEHIND tiles.
+- Win rules: a level is cleared once the boss is defeated AND exactly
+  FAMILY_PER_LEVEL (2) family members are freed; the exit portal only appears
+  then, opening on the tile where the boss died.
+"""
 
 import pygame
 
