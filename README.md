@@ -225,8 +225,11 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   **faster than any poacher** — a chasing foe moves at 75% of your *current*
   speed, so he stays behind even while you wade or trudge through soft ground
   (and even more so at the 50% melee charge pace), and you can always break
-  away. Melee poachers wander at a third of that pace, **swing from a standoff**
-  just outside your body instead of crowding your tile, and a foe that cannot
+  away. **Soft ground is everyone's penalty**: a poacher standing on the same
+  swamp, sand, mud or water tile moves at 50% of its own pace too, so the
+  chase slows down with you instead of closing the gap while you wade. Melee
+  poachers wander at a third of that pace, **swing from a standoff** just
+  outside your body instead of crowding your tile, and a foe that cannot
   reach you walks to the nearest open tile beside you instead of wedging
   diagonally against your body. Touch a **golden cage** to rescue that family
   member — rescued family follow you in a line, EarthBound-style.
@@ -243,10 +246,14 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   his attack scales with the level.
 - **Awareness differs by weapon**: melee poachers only lunge when you are
   close, while rifle poachers (and the boss's rifle) **see you from twice
-  as far** — but they never charge. A spotted rifle enemy plants its feet
-  and shoots; slip past its line of fire or break the sightline to make it
-  go back to patrolling. Bullets fall out of the air after 6.5 tiles, short
-  of even the rifle sightline.
+  as far**. Ranged foes do not hold still either: a spotted rifle enemy
+  **keeps moving while it shoots**, advancing at 3/4 pace toward you and
+  firing, and every boss **moves under fire on all five levels** — his rifle
+  half tracks your current pace (including soft-ground and water slowdown),
+  so he can never be pinned in place by outrunning him. They hold at melee
+  reach instead of walking into your body, and break off to patrol once you
+  leave the sightline. Bullets fall out of the air after 6.5 tiles, short of
+  even the rifle sightline.
 - Every enemy has a **health bar** that appears above its head after the
   first hit. Durability scales with threat level: **machete** poachers fall
   to **2** coconut hits, **rifle** poachers to **3**, and the **boss** soaks
@@ -348,8 +355,10 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tests/test_game.py
 It covers, per level: map shape and the 1.25x length growth, spawn/cage
 reachability and hazard-route protection, hazard and soft-ground tiles; then
 for gameplay: 8-way movement and wall sliding, camera scrolling, enemy patrol
-and chase, ranged foes holding ground, the melee swing window and the
-wedged-foe fix, the frozen-distant-enemy rule, cage rescue and the win
-condition, coconut cooldown / speed / range / diagonal throws, Banana Power
-scaling and carry-over, over-max hearts, a full five-level playthrough to the
-victory cutscene, and headless renders of every screen state.
+and chase, ranged foes moving under fire (and every boss doing so on all five
+levels), the melee swing window and the wedged-foe fix, the frozen-distant-
+enemy rule, poachers slowed by the soft ground under THEIR own feet, cage
+rescue and the win condition, coconut cooldown / speed / range / diagonal
+throws, Banana Power scaling and carry-over, over-max hearts, a full
+five-level playthrough to the victory cutscene, and headless renders of every
+screen state.

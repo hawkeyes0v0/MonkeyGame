@@ -17,7 +17,30 @@ from monkey_game.config import (SOLID_TILES, CAGE, EXIT, FLOOR, WALL,
                                 HAZARD_TILES)
 from monkey_game.game import Game
 from monkey_game import world
-from monkey_game.entities import SPRITE_SIZE, Poacher, blocks_tile, Coconut
+from monkey_game.entities import (SPRITE_SIZE, Poacher, blocks_tile,
+                                Coconut, MELEE_ATTACK_RANGE, tile_rect)
+
+
+def _open_tile_near(game, row, col, radius=10):
+    """(tx, ty) of the walkable tile nearest tile (row, col), searched
+    outward. Used to stand a foe on ground it can actually move on instead of
+    wedging it against a wall; the search widens until a tile is found, since
+    the hero's own tile can sit beside a thick wall block."""
+    for r in range(radius + 1):
+        best = None
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if max(abs(dy), abs(dx)) != r:
+                    continue
+                ty, tx = row + dy, col + dx
+                if blocks_tile(tile_rect(ty, tx), game.grid):
+                    continue
+                d = abs(dy) * 2 + abs(dx)
+                if best is None or d < best[0]:
+                    best = (d, tx, ty)
+        if best is not None:
+            return (best[1], best[2])
+    raise AssertionError(f"no walkable tile near ({row}, {col})")
 
 
 class FakeKeys:
@@ -386,27 +409,43 @@ def main():
     assert g4b.exits == [], "portal must not exist before the boss dies"
     print(f"enemy weapons: OK ({n_machete} machete, {n_rifle} rifle, 1 boss)")
 
-    # a rifle enemy FIRES at the player when he is inside its sightline,
-    # but never charges: it holds its ground and plants its feet
+    # a rifle enemy FIRES at the player when he is inside its sightline, and
+    # it does so ON THE MOVE: it advances at the ranged chase pace instead of
+    # planting its feet (it holds position once the hero is inside the melee
+    # standoff, so it never walks into his body)
     from monkey_game.config import MELEE_SIGHT_RANGE, RANGED_SIGHT_RANGE
     assert RANGED_SIGHT_RANGE == 2 * MELEE_SIGHT_RANGE, \
         "ranged poachers should see twice as far as melee ones"
     rifle_foe = next(p for p in g4b.poachers if p.weapon == Poacher.WEAPON_RIFLE)
-    rifle_foe.rect.center = (g4b.player.rect.centerx + 2 * SPRITE_SIZE,
-                             g4b.player.rect.centery)
+    # stand the rifle enemy on open ground 5 tiles from the hero: the hero's
+    # own tile here can have walls right next to it, and a foe walled in
+    # cannot demonstrate movement
+    rifle_spot = _open_tile_near(g4b, g4b.player.tile_pos[0],
+                                g4b.player.tile_pos[1] + 5)
+    rifle_foe.rect.center = (rifle_spot[0] * SPRITE_SIZE + SPRITE_SIZE // 2,
+                             rifle_spot[1] * SPRITE_SIZE + SPRITE_SIZE // 2)
     rifle_foe.next_shot = 0
     rifle_start = rifle_foe.rect.center
     now = pygame.time.get_ticks()
-    for _ in range(10):
+    fired = False
+    for _ in range(30):
         rifle_foe.update(1 / 60, g4b.player.rect, g4b.grid, now)
         now += 500  # advance the clock so the cooldown elapses
-        if g4b.bullets:
-            break
-    assert g4b.bullets, "rifle enemy never fired a bullet"
+        fired = fired or bool(g4b.bullets)
+    assert fired, "rifle enemy never fired a bullet"
     assert rifle_foe.state == "shoot", \
         f"a spotted rifle enemy should shoot, not chase ({rifle_foe.state})"
-    assert rifle_foe.rect.center == rifle_start, \
-        "rifle enemy should never step toward the player"
+    moved_px = (abs(rifle_foe.rect.centerx - rifle_start[0])
+                + abs(rifle_foe.rect.centery - rifle_start[1]))
+    assert moved_px > SPRITE_SIZE, \
+        f"rifle enemy should move while shooting, moved {moved_px}px"
+    # it advances while shooting but never walks into the hero's body: it
+    # holds at the melee standoff distance
+    rifle_dist = math.hypot(g4b.player.rect.centerx - rifle_foe.rect.centerx,
+                            g4b.player.rect.centery - rifle_foe.rect.centery)
+    assert rifle_dist >= MELEE_ATTACK_RANGE - 2, \
+        f"rifle enemy closed to {rifle_dist:.0f}px, inside the " \
+        f"{MELEE_ATTACK_RANGE}px melee standoff"
     # bullets travel toward the player
     b = g4b.bullets[0]
     start_c = b.rect.center
@@ -424,7 +463,8 @@ def main():
                              b.rect.centery - start_c[1])
     assert traveled_px <= 7.0 * SPRITE_SIZE, \
         f"bullet flew {traveled_px / SPRITE_SIZE:.1f} tiles — no range limit"
-    print("rifle ranged attack: OK (fires on the spot, bullet travels "
+    print("rifle ranged attack: OK (fires while advancing "
+          f"{moved_px}px, bullet travels "
           f"{traveled_px / SPRITE_SIZE:.1f} tiles then stops)")
 
     # a rifle enemy at the melee sightline STILL holds position (double the
@@ -455,6 +495,48 @@ def main():
         machete_foe.update(1 / 60, g4b.player.rect, g4b.grid, now)
     assert not g4b.bullets, "machete enemy fired a bullet!"
     print("machete melee-only: OK")
+
+    # --- 4e. the boss MOVES while shooting, on every level ---
+    # Every level's boss wields a rifle as well as a sword, and it fights on
+    # the move: inside the rifle sightline it advances on the hero while
+    # firing, and it is never slowed to a standstill by the hero's pace.
+    boss_moved_seen = []
+    for idx, lvl in enumerate(story.LEVELS):
+        gb = Game(screen, map_seed=4242)
+        gb.load_level(idx)
+        gb.state = "playing"
+        b = gb.boss
+        assert b is not None and b.weapon == Poacher.WEAPON_BOSS, \
+            f"{lvl['id']}: no boss on this level"
+        spot = _open_tile_near(gb, gb.player.tile_pos[0],
+                               gb.player.tile_pos[1] + 5)
+        b.rect.center = (spot[0] * SPRITE_SIZE + SPRITE_SIZE // 2,
+                         spot[1] * SPRITE_SIZE + SPRITE_SIZE // 2)
+        b.next_shot = 0
+        gb.bullets = []
+        start = b.rect.center
+        frames = []
+        now = pygame.time.get_ticks()
+        for _ in range(30):
+            b.update(1 / 60, gb.player.rect, gb.grid, now, gb.player)
+            now += 100
+            frames.append(b.anim_frame)
+        end = b.rect.center
+        moved = (abs(end[0] - start[0]) + abs(end[1] - start[1])) / SPRITE_SIZE
+        assert b.state == "shoot", \
+            f"{lvl['id']}: boss should shoot at the hero ({b.state})"
+        assert moved > 1.0, \
+            f"{lvl['id']}: boss did not move while shooting ({moved:.2f} tiles)"
+        assert gb.bullets, f"{lvl['id']}: boss never fired while moving"
+        assert any(f != 0 for f in frames), \
+            f"{lvl['id']}: boss kept its standing pose while moving"
+        dist = math.hypot(gb.player.rect.centerx - end[0],
+                          gb.player.rect.centery - end[1])
+        assert dist >= MELEE_ATTACK_RANGE - 2, \
+            f"{lvl['id']}: boss closed to {dist:.0f}px, inside melee reach"
+        boss_moved_seen.append(lvl["id"])
+    print("boss moves while shooting: OK ("
+          f"{len(boss_moved_seen)} levels: {', '.join(boss_moved_seen)})")
 
     # --- 5. cage rescue adds a family follower; win condition = boss dead
     #         + 2 members rescued ---
@@ -1217,6 +1299,107 @@ def main():
         f"soft-ground movement not slowed to 50%: {sdist}px"
     print(f"soft-ground tiles: OK (swamp/sand/mud walkable, slowed to "
           f"{sdist}px vs {int(PLAYER_SPEED)}px)")
+
+    # --- 12c. poachers are slowed by the soft ground THEY stand on ---
+    # Soft ground is terrain, not a hero perk: a foe standing on the same
+    # swamp/sand/mud/water tile moves at WATER_SLOW_FACTOR of its pace
+    # (Entity.slide's speed_scale + Poacher.terrain_speed_scale), so a hero
+    # wading or trudging is never outsprinted. Checked on every footing
+    # (machete, rifle, boss), and by measuring a real chase on open ground
+    # against the identical chase on the swamp.
+    patch = None
+    for ty in range(2, w_game.level_h - 3):
+        for tx in range(2, w_game.level_w - 3):
+            if all(w_game.grid[ty + dy][tx + dx] == SWAMP
+                   for dy in (0, 1) for dx in range(3)):
+                patch = (ty, tx)
+                break
+        if patch:
+            break
+    assert patch is not None, "no two-tile-deep swamp patch to test on"
+    sty, stx = patch
+    on_soft = Poacher(w_game, sty, stx).terrain_speed_scale(w_game.grid)
+    assert abs(on_soft - WATER_SLOW_FACTOR) < 1e-9, \
+        f"a foe on soft ground should move at {WATER_SLOW_FACTOR:.0%}, got {on_soft}"
+    open_col = next((col for col in range(stx - 6, stx)
+                     if not Poacher(w_game, sty, col).on_slow_tile(
+                         w_game.grid)), None)
+    assert open_col is not None, "no open-ground tile beside the swamp patch"
+    assert Poacher(w_game, sty, open_col).terrain_speed_scale(w_game.grid) == 1.0, \
+        "a foe on solid footing should move at full pace"
+
+    def chase_distance(row, col, frames=60):
+        """px a machete foe covers while chasing the hero, who runs right from
+        5 tiles behind it. `row, col` is where the foe starts; the run is
+        shorter than the foe's swing window, so it is measured while closing."""
+        foe = Poacher(w_game, row, col)
+        foe.weapon = Poacher.WEAPON_MACHETE
+        w_game.poachers.append(foe)
+        w_game._refresh_solids()
+        w_game.player.rect.center = ((col - 5) * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                     row * SPRITE_SIZE + SPRITE_SIZE // 2)
+        x0, y0 = foe.rect.center
+        for _ in range(frames):
+            w_game.player.update(1 / 60, RightKeys(), w_game.grid,
+                                 w_game.solid_objects)
+            foe.update(1 / 60, w_game.player.rect, w_game.grid,
+                       pygame.time.get_ticks(), w_game.player)
+        w_game.poachers.remove(foe)
+        w_game._refresh_solids()
+        return math.hypot(foe.rect.centerx - x0, foe.rect.centery - y0)
+
+    def slow_vertical_scale(col, frames=120, pace=40.0,
+                            weapon=Poacher.WEAPON_MACHETE):
+        """px a foe covers sliding STRAIGHT DOWN on the tile at (sty, col) —
+        a vertical-only step, so it measures the y axis of the terrain scale."""
+        foe = Poacher(w_game, sty, col)
+        foe.weapon = weapon
+        y0 = foe.rect.centery
+        for _ in range(frames):
+            foe.slide(0.0, pace / 60, w_game.grid,
+                      speed_scale=foe.terrain_speed_scale(w_game.grid))
+        return abs(foe.rect.centery - y0)
+
+    vertical_open = slow_vertical_scale(open_col)
+    vertical_soft = slow_vertical_scale(stx)
+    assert vertical_open > 0 and vertical_soft > 0, \
+        "vertical slide measured no movement"
+    assert vertical_soft < vertical_open * 0.75, \
+        f"soft ground did not slow the vertical step: {vertical_soft}px vs " \
+        f"{vertical_open}px on open ground"
+
+    # a scaled step keeps its heading: the leftover is carried, not dropped
+    diag_foe = Poacher(w_game, sty, stx)
+    dx0, dy0 = diag_foe.rect.center
+    for _ in range(600):
+        diag_foe.slide(30 / 60, 30 / 60, w_game.grid,
+                       speed_scale=WATER_SLOW_FACTOR)
+    diag_x = abs(diag_foe.rect.centerx - dx0)
+    diag_y = abs(diag_foe.rect.centery - dy0)
+    assert diag_x > 0 and diag_y > 0, "diagonal slide measured no movement"
+    assert abs(diag_x - diag_y) <= max(4, 0.1 * diag_x), \
+        f"scaled diagonal bent off its heading: {diag_x}px x {diag_y}px"
+
+    # a rifle foe and every boss are covered by the same scale: their steps
+    # are halved on soft ground too, which is what keeps a hero wading a
+    # river from being run down by the foes shooting at him
+    for weapon in (Poacher.WEAPON_RIFLE, Poacher.WEAPON_BOSS):
+        step_open = slow_vertical_scale(open_col, weapon=weapon)
+        step_soft = slow_vertical_scale(stx, weapon=weapon)
+        assert step_open > 0 and step_soft > 0, \
+            f"{weapon} slide measured no movement"
+        assert step_soft < step_open * 0.75, \
+            f"{weapon} did not slow on soft ground: {step_soft}px vs " \
+            f"{step_open}px on open ground"
+
+    open_run = chase_distance(sty, open_col)
+    soft_run = chase_distance(sty, stx)
+    assert open_run > 0 and soft_run > 0, "chase measurement produced no movement"
+    assert soft_run < open_run * 0.8, \
+        f"soft-ground chase not slowed: {soft_run:.0f}px vs {open_run:.0f}px " \
+        f"on open ground"
+    print(f"poacher terrain slowdown: OK (chase {open_run:.0f}px on open ground, "
+          f"{soft_run:.0f}px on swamp; foe step x{on_soft:.0%} on soft ground)")
 
     # --- tail spin attack: 3-tile-radius circle, cooldown, boosted damage ---
     # fresh game so the poacher list is untouched by earlier test sections

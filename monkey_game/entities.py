@@ -10,8 +10,14 @@
   standoff (MELEE_ATTACK_WINDOW, shared with the game's strike check) and
   walking to the nearest open tile beside the hero when they cannot reach him
   — that is what keeps a foe from wedging diagonally forever. Ranged foes see
-  twice as far but never charge: they plant, fire a `Bullet`, and resume
-  patrolling once the hero leaves the sightline. The boss wields both.
+  twice as far and KEEP MOVING while they shoot: they advance at
+  RANGED_CHASE_SPEED (every boss moves on foot while shooting, at a fraction
+  of the hero's current pace so he can always escape), hold at melee reach
+  instead of walking into him, and resume patrolling once he leaves the
+  sightline. The boss wields both. Every poacher is also slowed by SOFT
+  GROUND — its own tile's `terrain_speed_scale` caps each step — so a hero
+  wading a river or trudging sand is never outsprinted by the foes closing on
+  him.
 - `Coconut` / `Bullet`: straight-line projectiles with a tile-based range cap
   (diagonals capped slightly shorter than cardinals), consumed by walls or by
   the first target they hit.
@@ -27,6 +33,7 @@ import pygame
 
 from .config import (SOLID_TILES, TILE, SCALE, PLAYER_SPEED,
                      ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, MELEE_CHASE_SPEED,
+                     RANGED_CHASE_SPEED,
                      ANIMAL_SPEED,
                      MELEE_MAX_HP, RANGED_MAX_HP, BOSS_MAX_HP,
                      WATER, SLOW_TILES, WATER_SLOW_FACTOR,
@@ -91,11 +98,19 @@ class Entity(pygame.sprite.Sprite):
         self._fx = 0.0
         self._fy = 0.0
 
-    def slide(self, dx, dy, grid, extra_solids=()):
+    def slide(self, dx, dy, grid, extra_solids=(), speed_scale=1.0):
         """Move with wall sliding. `extra_solids` is an iterable of rects
-        (cages, enemies) that also block movement."""
-        self._fx += dx
-        self._fy += dy
+        (cages, enemies) that also block movement.
+
+        `speed_scale` is the fraction of the requested delta actually spent on
+        movement (1.0 = all of it). It lets an AI slow a step down for the
+        ground it is standing on WITHOUT changing the step's direction: the
+        leftover of each axis is kept in the sub-tile remainder (`_fx`/`_fy`)
+        and picked up on later frames, so the entity still travels exactly
+        along the intended heading. Wall blocks spend their whole axis step
+        and clear the remainder for that axis."""
+        self._fx += dx * speed_scale
+        self._fy += dy * speed_scale
         ix = int(self._fx)
         iy = int(self._fy)
         self._fx -= ix
@@ -124,6 +139,13 @@ class Entity(pygame.sprite.Sprite):
             else:
                 self._fy = 0.0
 
+    def terrain_speed_scale(self, grid):
+        """Fraction of full speed this entity's CURRENT tile allows:
+        `WATER_SLOW_FACTOR` while standing on soft ground (water, swamp, sand,
+        mud), 1.0 on solid footing. Used to slow a chasing foe down to the
+        pace the terrain allows."""
+        return WATER_SLOW_FACTOR if self.on_slow_tile(grid) else 1.0
+
     @property
     def tile_pos(self):
         return (self.rect.centery // SPRITE_SIZE, self.rect.centerx // SPRITE_SIZE)
@@ -138,9 +160,10 @@ class Entity(pygame.sprite.Sprite):
                    for tx in range(tx0, tx1 + 1))
 
     def on_slow_tile(self, grid):
-        """True if the hero's rect overlaps any soft/slow ground tile: water
-        plus the swamp, sand and mud surfaces stamped by the level builder.
-        Movement over any of them is slowed by WATER_SLOW_FACTOR (50%)."""
+        """True if this entity's rect overlaps any soft/slow ground tile:
+        water plus the swamp, sand and mud surfaces stamped by the level
+        builder. Movement over any of them is slowed by WATER_SLOW_FACTOR
+        (50%) — for the hero and for the poachers closing on him alike."""
         ty0, ty1 = self.rect.top // SPRITE_SIZE, (self.rect.bottom - 1) // SPRITE_SIZE
         tx0, tx1 = self.rect.left // SPRITE_SIZE, (self.rect.right - 1) // SPRITE_SIZE
         return any(grid[ty][tx] in SLOW_TILES
@@ -317,10 +340,11 @@ class Poacher(Entity):
         px, py = player_rect.center
         dist = math.hypot(px - mx, py - my)
         # Ranged poachers (rifles, and the rifle half of the boss) SEE the
-        # hero from twice as far as melee foes — but they never charge: once
-        # they spot him they plant their feet and shoot, then keep patrolling
-        # when he leaves their sightline. Melee foes lunge within the short
-        # melee radius.
+        # hero from twice as far as melee foes — and they KEEP MOVING while
+        # they shoot: they advance on him at the ranged pace, backing off the
+        # moment he closes to melee reach (so a shooting foe never ends up
+        # standing inside the hero's body trading blows). Melee foes lunge
+        # within the short melee radius.
         ranged = self.weapon != self.WEAPON_MACHETE
         sight = RANGED_SIGHT_RANGE if ranged else MELEE_SIGHT_RANGE
         spotted = dist < sight
@@ -328,7 +352,10 @@ class Poacher(Entity):
                       ("shoot" if ranged else "chase"))
 
         if ranged and spotted:
-            # hold ground and fire; never step toward the hero
+            # shoot ON THE MOVE: face the hero, step at the ranged chase
+            # pace, and fire on cooldown. Advancing is gated at melee reach
+            # (the same standoff a melee foe holds at) so a rifle foe stays
+            # out of the hero's body while it keeps shooting.
             if abs(px - mx) >= abs(py - my):
                 self.dir = "right" if px > mx else "left"
             else:
@@ -336,7 +363,31 @@ class Poacher(Entity):
             if now >= self.next_shot:
                 self.next_shot = now + self.shot_cooldown
                 self.fire_bullet(player_rect, now)
-            self.anim_frame = 0
+            # advance while shooting, unless the hero is already inside the
+            # standoff — then hold position and keep firing
+            if dist > MELEE_ATTACK_RANGE:
+                if self.is_boss:
+                    # every boss (all five levels) moves under fire at the
+                    # hero-relative pace so it can never be pinned in place
+                    speed = (self._hero_speed(player)
+                             * CHASE_SPEED_FRACTION)
+                else:
+                    speed = RANGED_CHASE_SPEED
+                gx, gy = px - mx, py - my
+                length = max(1.0, math.hypot(gx, gy))
+                vx = gx / length * speed
+                vy = gy / length * speed
+            else:
+                vx = vy = 0.0
+            before = self.rect.topleft
+            self.slide(vx * dt, vy * dt, grid,
+                       (player_rect,) if avoid_hero else (),
+                       speed_scale=self.terrain_speed_scale(grid))
+            if self.rect.topleft != before:
+                self.anim += dt * 8
+                self.anim_frame = int(self.anim) % 3  # walk cycle
+            else:
+                self.anim_frame = 0
             return
 
         # chasing is computed relative to the hero's ACTUAL pace (terrain
@@ -416,7 +467,8 @@ class Poacher(Entity):
         # as a solid while closing in, so a poacher slides around him (or
         # stops at melee reach) instead of overlapping his sprite
         solids = (player_rect,) if (avoid_hero and spotted) else ()
-        self.slide(vx * dt, vy * dt, grid, solids)
+        self.slide(vx * dt, vy * dt, grid, solids,
+                   speed_scale=self.terrain_speed_scale(grid))
         if avoid_hero and spotted and \
                 self.rect.colliderect(player_rect.inflate(2, 2)):
             # already inside the hero's body (knockback, spawn, or the hero

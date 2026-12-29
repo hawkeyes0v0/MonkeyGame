@@ -6,14 +6,17 @@ proportion:
 - Display: 25x17 tiles of 16 px scaled 3x = a 1200x816 window at 60 FPS, with
   a 2-row HUD band drawn over the top.
 - Movement: one BASE_SPEED drives every speed. The hero is 1.125x it; melee
-  foes wander at 1/3 and charge at 1/2; chasing is computed RELATIVE to the
-  hero's current speed (CHASE_SPEED_FRACTION) so he always outruns a foe even
-  while wading on soft ground.
+  foes wander at 1/3 and charge at 1/2; ranged foes advance at 3/4 even while
+  firing; chasing is computed RELATIVE to the hero's current speed
+  (CHASE_SPEED_FRACTION) so he always outruns a foe even while wading on soft
+  ground.
 - Awareness: MELEE_SIGHT_RANGE for machete foes, RANGED_SIGHT_RANGE (twice as
-  far) for rifle foes, which hold their ground instead of charging.
+  far) for rifle foes, which advance at RANGED_CHASE_SPEED while they shoot.
 - Tiles: ids for floor/wall/water, hazards (with per-tile HP damage) and soft
   ground (walkable at 50% speed). Walls are the only SOLID tiles, so cages
-  and water are walkable by design.
+  and water are walkable by design. Soft ground slows EVERYTHING standing on
+  it, poachers included, so the hero's penalty always applies to the chase
+  as well as to him.
 - Walk-behind structures are encoded in a decor id as height + kind + width
   (see tall_id/tall_height/tall_type/tall_width); only the base tile is solid
   and the art covers walkable TALL_BEHIND tiles.
@@ -45,7 +48,12 @@ PLAYER_SPEED = 1.125 * BASE_SPEED * TILE * SCALE  # px/sec (4.5 tiles/sec)
 # 1/2-pace charge, so a machete poacher is never quicker than a rifle foe
 ENEMY_PATROL_SPEED = (1 / 3) * BASE_SPEED * TILE * SCALE  # wandering pace
 MELEE_CHASE_SPEED = 0.5 * BASE_SPEED * TILE * SCALE       # charge-in pace
-ENEMY_CHASE_SPEED = 0.75 * BASE_SPEED * TILE * SCALE      # reference (ranged)
+# Ranged foes (rifles, and the rifle half of every boss) do NOT plant their
+# feet: they keep moving while they shoot, so they can reposition and back
+# away mid-fight. They step at this pace — between the machete charge and
+# the hero's pace, so a hero still outruns a shooting foe.
+RANGED_CHASE_SPEED = 0.75 * BASE_SPEED * TILE * SCALE     # advance-while-shooting pace
+ENEMY_CHASE_SPEED = RANGED_CHASE_SPEED                    # reference (ranged)
 ANIMAL_SPEED = 0.25 * BASE_SPEED * TILE * SCALE        # slow, harmless critters
 # chasing is computed RELATIVE to the hero's CURRENT speed (see Poacher
 # .update): a chasing poacher always moves at this fraction of wherever the
@@ -57,9 +65,10 @@ CHASE_SPEED_FRACTION = 0.75
 # --- Enemy awareness radii (px, center-to-center) ---
 # Melee poachers only lunge when the hero is CLOSE: they swing from just
 # outside his body, so a short sightline is all they need. Ranged poachers
-# SEE from TWICE as far (rifle-scope range) and hold their ground instead of
-# charging: within their sightline they stop and shoot, and outside it they
-# simply keep patrolling.
+# SEE from TWICE as far (rifle-scope range) and keep moving under fire:
+# within their sightline they advance at RANGED_CHASE_SPEED while firing (a
+# boss matches the hero's current pace, see Poacher.update), and outside it
+# they simply keep patrolling.
 MELEE_SIGHT_RANGE = 4.5 * TILE * SCALE      # machete lunge radius
 RANGED_SIGHT_RANGE = 2 * MELEE_SIGHT_RANGE  # rifle poachers: twice as far
 BULLET_RANGE_TILES = 6.5   # bullets fall short of the rifle sightline
@@ -188,6 +197,10 @@ MUD = 13           # trodden mud
 # Water counts too: wading a river costs the same 50% speed penalty.
 SLOW_TILES = {WATER, SWAMP, SAND, MUD}
 WATER_SLOW_FACTOR = 0.5   # speed multiplier while on any soft/slow tile
+# The 50% penalty is terrain, not a hero perk: a poacher standing on the same
+# soft ground moves at this fraction of its pace too (see Entity.slide's
+# speed_scale / Poacher.terrain_speed_scale), so wading or trudging slows the
+# chase down with you instead of letting foes close the gap.
 
 # --- Walk-behind structures ---
 # Trees / buildings / cliffs are placed on wall tiles and drawn 2-5 tiles tall.

@@ -529,8 +529,8 @@ class Game:
         #
         # First, move every live poacher: melee foes patrol when the player
         # is far and CHASE within the short melee sightline, while ranged
-        # foes see him from twice as far but plant their feet and shoot
-        # instead of charging.
+        # foes see him from twice as far and keep MOVING while they shoot
+        # (every boss included, on every level).
         # one selection shared by both passes: the same enemies move and
         # get checked for contact damage in this frame
         active = self._active_poachers()
