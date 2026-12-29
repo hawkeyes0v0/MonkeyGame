@@ -29,6 +29,16 @@ ANIMAL_SPEED = 0.25 * BASE_SPEED * TILE * SCALE        # slow, harmless critters
 # patrol pacing and as a fallback.
 CHASE_SPEED_FRACTION = 0.75
 
+# --- Enemy awareness radii (px, center-to-center) ---
+# Melee poachers only lunge when the hero is CLOSE: they swing from just
+# outside his body, so a short sightline is all they need. Ranged poachers
+# SEE from TWICE as far (rifle-scope range) and hold their ground instead of
+# charging: within their sightline they stop and shoot, and outside it they
+# simply keep patrolling.
+MELEE_SIGHT_RANGE = 4.5 * TILE * SCALE      # machete lunge radius
+RANGED_SIGHT_RANGE = 2 * MELEE_SIGHT_RANGE  # rifle poachers: twice as far
+BULLET_RANGE_TILES = 6.5   # bullets fall short of the rifle sightline
+
 # --- Enemy attack standoff (px) ---
 # Melee poachers attack from just OUTSIDE the hero's body: they hold at
 # least REACH px between their centers and swing, instead of walking into
@@ -346,12 +356,19 @@ REGIONS = {
 }
 
 
+def _blend(c1, c2, k):
+    """Mix two RGB colors; k=0 keeps c1, k=1 keeps c2."""
+    return tuple(int(a + (b - a) * k) for a, b in zip(c1, c2))
+
+
 def region_material(theme_name, decor_id):
     """Ground fill color for a themed sub-region decor marker, or None.
 
     The generator stamps `REGION_DECOR_BASE + i` on the floor tiles of a
     region whose material is defs[i]["mat"]; tile_surface paints FLOOR tiles
-    drawn with that color so each area reads as its own place.
+    drawn with that color so each area reads as its own place. The material
+    is TINTED toward the theme's base floor so every region sits inside the
+    level's own palette instead of floating next to it.
     """
     if decor_id < REGION_DECOR_BASE:
         return None
@@ -359,7 +376,14 @@ def region_material(theme_name, decor_id):
     i = decor_id - REGION_DECOR_BASE
     if not (0 <= i < len(defs)):
         return None
-    return _MATS.get(defs[i]["mat"])
+    mat = _MATS.get(defs[i]["mat"])
+    if mat is None:
+        return None
+    # Pull the region material halfway toward the theme's base floor: the
+    # area still reads as swamp/sand/bone, but every region lives inside the
+    # level's palette so the whole screen stays visually cohesive.
+    base = THEMES[theme_name]["floor"]
+    return _blend(mat, base, 0.5)
 
 
 def theme(name):

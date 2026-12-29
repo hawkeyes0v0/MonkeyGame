@@ -178,7 +178,11 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   castle holds a throne hall, armory, dungeon vault, frozen cellar and great
   kitchen; the volcano offers a lava field, ash slope, steam vents, bone yard
   and obsidian shelf; the city has a town square, construction site, riverfront
-  park, market alley and avenue. Each level's **story screen gives you a clue**:
+  park, market alley and avenue. Each region's ground is **tinted into the
+  level's own palette** (its speckles use the theme's detail colors, and the
+  ambient mote layer is drawn from the theme's highlight and accent tones),
+  so every area reads as its own place without ever clashing with its
+  surroundings. Each level's **story screen gives you a clue**:
   it names the regions the map contains (where the two family cages may hide)
   and where the boss — and his exit portal — await (the far end of the trail).
   A cage is never placed on or beside a hazard, so every rescue approach is
@@ -201,6 +205,12 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   and one **boss per level** guarding the level's end — when he falls, the
   exit portal opens beneath him. He wields BOTH a rifle and a great sword;
   his attack scales with the level.
+- **Awareness differs by weapon**: melee poachers only lunge when you are
+  close, while rifle poachers (and the boss's rifle) **see you from twice
+  as far** — but they never charge. A spotted rifle enemy plants its feet
+  and shoots; slip past its line of fire or break the sightline to make it
+  go back to patrolling. Bullets fall out of the air after 6.5 tiles, short
+  of even the rifle sightline.
 - Every enemy has a **health bar** that appears above its head after the
   first hit. Durability scales with threat level: **machete** poachers fall
   in **2 hits**, **rifle** poachers in **3**, and the **boss** soaks **4**

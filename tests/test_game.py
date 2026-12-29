@@ -3,6 +3,7 @@
 Run: SDL_VIDEODRIVER=dummy python3 tests/test_game.py
 """
 
+import math
 import os
 import sys
 
@@ -333,11 +334,16 @@ def main():
     assert g4b.exits == [], "portal must not exist before the boss dies"
     print(f"enemy weapons: OK ({n_machete} machete, {n_rifle} rifle, 1 boss)")
 
-    # a rifle enemy FIRES at the player when chasing and in range
+    # a rifle enemy FIRES at the player when he is inside its sightline,
+    # but never charges: it holds its ground and plants its feet
+    from monkey_game.config import MELEE_SIGHT_RANGE, RANGED_SIGHT_RANGE
+    assert RANGED_SIGHT_RANGE == 2 * MELEE_SIGHT_RANGE, \
+        "ranged poachers should see twice as far as melee ones"
     rifle_foe = next(p for p in g4b.poachers if p.weapon == Poacher.WEAPON_RIFLE)
     rifle_foe.rect.center = (g4b.player.rect.centerx + 2 * SPRITE_SIZE,
                              g4b.player.rect.centery)
     rifle_foe.next_shot = 0
+    rifle_start = rifle_foe.rect.center
     now = pygame.time.get_ticks()
     for _ in range(10):
         rifle_foe.update(1 / 60, g4b.player.rect, g4b.grid, now)
@@ -345,13 +351,46 @@ def main():
         if g4b.bullets:
             break
     assert g4b.bullets, "rifle enemy never fired a bullet"
+    assert rifle_foe.state == "shoot", \
+        f"a spotted rifle enemy should shoot, not chase ({rifle_foe.state})"
+    assert rifle_foe.rect.center == rifle_start, \
+        "rifle enemy should never step toward the player"
     # bullets travel toward the player
     b = g4b.bullets[0]
     start_c = b.rect.center
     for _ in range(10):
         b.update(1 / 60, g4b.grid)
     assert b.rect.center != start_c, "bullet did not move"
-    print("rifle ranged attack: OK (bullet fired and travels)")
+    # bullets die after their fixed range instead of sniping forever
+    b2_dist = 0
+    for _ in range(600):
+        gone = b.update(1 / 60, g4b.grid)
+        b2_dist += 1
+        if gone:
+            break
+    traveled_px = math.hypot(b.rect.centerx - start_c[0],
+                             b.rect.centery - start_c[1])
+    assert traveled_px <= 7.0 * SPRITE_SIZE, \
+        f"bullet flew {traveled_px / SPRITE_SIZE:.1f} tiles — no range limit"
+    print("rifle ranged attack: OK (fires on the spot, bullet travels "
+          f"{traveled_px / SPRITE_SIZE:.1f} tiles then stops)")
+
+    # a rifle enemy at the melee sightline STILL holds position (double the
+    # melee radius), and a melee foe beyond the melee radius does not lunge
+    rifle_far = next(p for p in g4b.poachers if p.weapon == Poacher.WEAPON_RIFLE)
+    rifle_far.rect.center = (g4b.player.rect.centerx + 4 * SPRITE_SIZE,
+                             g4b.player.rect.centery)
+    rifle_far.next_shot = 0
+    rifle_far.update(1 / 60, g4b.player.rect, g4b.grid, now)
+    assert rifle_far.state == "shoot", \
+        "rifle enemy should spot the player twice as far as melee foes"
+    melee_far = next(p for p in g4b.poachers if p.weapon == Poacher.WEAPON_MACHETE)
+    melee_far.rect.center = (g4b.player.rect.centerx + 6 * SPRITE_SIZE,
+                             g4b.player.rect.centery)
+    melee_far.update(1 / 60, g4b.player.rect, g4b.grid, now)
+    assert melee_far.state == "patrol", \
+        f"melee enemy should NOT lunge past its short sightline ({melee_far.state})"
+    print("sightline radii: OK (ranged sees 2x, melee does not)")
 
     # a machete enemy never fires
     machete_foe = next(p for p in g4b.poachers if p.weapon == Poacher.WEAPON_MACHETE)

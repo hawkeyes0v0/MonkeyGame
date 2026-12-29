@@ -8,7 +8,7 @@ import pygame
 
 from . import story
 from .config import (SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR,
-                     FAMILY_PER_LEVEL, FOLLOW_GAP)
+                     FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES)
 from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
@@ -370,18 +370,21 @@ class Game:
         # enemy contact hurts the player (Zelda-style touch damage), then the
         # player is knocked back and given brief invulnerability.
         #
-        # First, move every live poacher: they patrol when the player is far
-        # and CHASE when the player is close enough.
+        # First, move every live poacher: melee foes patrol when the player
+        # is far and CHASE within the short melee sightline, while ranged
+        # foes see him from twice as far but plant their feet and shoot
+        # instead of charging.
         for p in self.poachers:
             p.update(dt, self.player.rect, self.grid, now, self.player)
 
         for p in self.poachers:
             if p.dead:
                 continue
-            # melee poachers strike from just outside the hero's body: they
-            # swing when the hero is within REACH of their center, not only
-            # on direct rect overlap (which the standoff keeps apart)
-            if p.weapon == Poacher.WEAPON_MACHETE:
+            # melee strikes (machete foes, and the boss's great sword) reach
+            # from just outside the hero's body: they land when the hero is
+            # within REACH of their center, not only on direct rect overlap
+            # (which the standoff keeps apart)
+            if p.weapon != Poacher.WEAPON_RIFLE:
                 dx = self.player.rect.centerx - p.rect.centerx
                 dy = self.player.rect.centery - p.rect.centery
                 reach = MELEE_STRIKE_REACH
@@ -768,13 +771,18 @@ class Game:
                      for i in range(24)]
             self._atmo = (theme, motes)
         motes = self._atmo[1]
-        colors = {
-            "jungle": ((156, 206, 104), (234, 210, 118)),
-            "village": ((194, 166, 120), (232, 208, 160)),
-            "castle": ((126, 154, 196), (190, 202, 224)),
-            "volcano": ((255, 102, 38), (255, 196, 86)),
-            "city": ((116, 150, 172), (166, 178, 186)),
-        }[theme]
+        # mote colors are derived from each theme's own palette: a soft,
+        # brightened detail highlight as the primary mote with a hint of the
+        # theme accent, so the ambient layer matches the tiles, walls and
+        # props below it instead of clashing with them
+        t = THEMES[theme]
+        hi = t["detailHi"]
+        soft_hi = tuple(min(255, c + 40) for c in hi)
+        acc = t["accent"]
+        soft_acc = (min(255, int(acc[0] * 0.6 + soft_hi[0] * 0.4)),
+                    min(255, int(acc[1] * 0.6 + soft_hi[1] * 0.4)),
+                    min(255, int(acc[2] * 0.6 + soft_hi[2] * 0.4)))
+        colors = (soft_hi, soft_acc)
         time = pygame.time.get_ticks() / 1000.0
         streaky = theme in ("volcano", "city")
         sin = _math.sin

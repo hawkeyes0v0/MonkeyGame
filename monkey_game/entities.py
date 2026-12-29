@@ -9,7 +9,8 @@ from .config import (SOLID_TILES, TILE, SCALE, PLAYER_SPEED,
                      ENEMY_PATROL_SPEED, ENEMY_CHASE_SPEED, ANIMAL_SPEED,
                      MELEE_MAX_HP, RANGED_MAX_HP, BOSS_MAX_HP,
                      WATER, SLOW_TILES, WATER_SLOW_FACTOR,
-                     ENEMY_ATTACK_REACH, CHASE_SPEED_FRACTION)
+                     ENEMY_ATTACK_REACH, CHASE_SPEED_FRACTION,
+                     MELEE_SIGHT_RANGE, RANGED_SIGHT_RANGE, BULLET_RANGE_TILES)
 
 SPRITE_SIZE = TILE * SCALE  # on-screen tile size (96 px with SCALE=6)
 
@@ -258,20 +259,35 @@ class Poacher(Entity):
         mx, my = self.rect.center
         px, py = player_rect.center
         dist = math.hypot(px - mx, py - my)
-        chasing = dist < 4.5 * SPRITE_SIZE
-        self.state = "chase" if chasing else "patrol"
+        # Ranged poachers (rifles, and the rifle half of the boss) SEE the
+        # hero from twice as far as melee foes — but they never charge: once
+        # they spot him they plant their feet and shoot, then keep patrolling
+        # when he leaves their sightline. Melee foes lunge within the short
+        # melee radius.
+        ranged = self.weapon != self.WEAPON_MACHETE
+        sight = RANGED_SIGHT_RANGE if ranged else MELEE_SIGHT_RANGE
+        spotted = dist < sight
+        self.state = ("patrol" if not spotted else
+                      ("shoot" if ranged else "chase"))
+
+        if ranged and spotted:
+            # hold ground and fire; never step toward the hero
+            if abs(px - mx) >= abs(py - my):
+                self.dir = "right" if px > mx else "left"
+            else:
+                self.dir = "down" if py > my else "up"
+            if now >= self.next_shot:
+                self.next_shot = now + self.shot_cooldown
+                self.fire_bullet(player_rect, now)
+            self.anim_frame = 0
+            return
 
         # chasing is computed relative to the hero's ACTUAL pace (terrain
         # penalties included), so a chasing poacher is always a little
         # slower than the hero — even while he wades or trudges
-        if chasing:
+        if spotted:
             speed = self._hero_speed(player) * CHASE_SPEED_FRACTION
             tx, ty = px, py
-            # ranged poachers (and the boss) shoot at the player in range
-            if self.weapon != self.WEAPON_MACHETE and now >= self.next_shot \
-                    and dist < 7.0 * SPRITE_SIZE:
-                self.next_shot = now + self.shot_cooldown
-                self.fire_bullet(player_rect, now)
             # melee poachers never crowd the hero's tile: they hold a
             # standoff just outside his body and swing from there, so the
             # two sprites never overlap while attacking. The attack window
@@ -310,9 +326,9 @@ class Poacher(Entity):
         # chase steps never walk into the hero's tile: the hero's body acts
         # as a solid while closing in, so a poacher slides around him (or
         # stops at melee reach) instead of overlapping his sprite
-        solids = (player_rect,) if (avoid_hero and chasing) else ()
+        solids = (player_rect,) if (avoid_hero and spotted) else ()
         self.slide(vx * dt, vy * dt, grid, solids)
-        if avoid_hero and chasing and \
+        if avoid_hero and spotted and \
                 self.rect.colliderect(player_rect.inflate(2, 2)):
             # already inside the hero's body (knockback, spawn, or the hero
             # walking into the poacher): hold the overlap out instead of
@@ -383,6 +399,10 @@ class Bullet(pygame.sprite.Sprite):
     straight line; damages the hero on contact and dies on walls."""
 
     SPEED = 8.0  # tiles per second
+    # bullets die after this many tiles of flight: a rifle-scope shot that
+    # never finds its mark just drops, keeping the fight within the shooter's
+    # sightline instead of sniping across the whole level
+    RANGE_TILES = BULLET_RANGE_TILES
 
     def __init__(self, game, cx, cy, dx, dy, damage):
         super().__init__()
@@ -391,11 +411,14 @@ class Bullet(pygame.sprite.Sprite):
         self.dead = False
         self.rect = pygame.Rect(0, 0, max(6, SPRITE_SIZE // 4), max(6, SPRITE_SIZE // 4))
         self.rect.center = (cx, cy)
+        self._start_x, self._start_y = cx, cy
         self._vx = dx * self.SPEED * SPRITE_SIZE
         self._vy = dy * self.SPEED * SPRITE_SIZE
+        self._max_dist = self.RANGE_TILES * SPRITE_SIZE
 
     def update(self, dt, grid):
-        """Move; True when it leaves the board or hits a wall."""
+        """Move; True when it leaves the board, hits a wall, or runs out
+        of range (measured exactly from the muzzle, like the coconut)."""
         if self.dead:
             return True
         steps = max(1, int(abs(self._vx * dt) + abs(self._vy * dt)))
@@ -407,6 +430,11 @@ class Bullet(pygame.sprite.Sprite):
                 self.dead = True
                 return True
             self.rect = new
+        dx = self.rect.centerx - self._start_x
+        dy = self.rect.centery - self._start_y
+        if dx * dx + dy * dy >= self._max_dist * self._max_dist:
+            self.dead = True
+            return True
         return False
 
     def draw(self, surface, bank, cam_x=0, cam_y=0):

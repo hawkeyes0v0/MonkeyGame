@@ -1644,7 +1644,10 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
 
     if tile_id == FLOOR and region_mat is not None:
         # themed sub-region ground: fill with the region material and add a
-        # little material speckle so the area reads as its own place
+        # little material speckle so the area reads as its own place. The
+        # speckle uses the theme's OWN detail colors, so the region's floor
+        # texture belongs to the same material family as the corridor
+        # instead of floating on top of it.
         surf.fill(region_mat)
         light = tuple(min(255, c + 26) for c in region_mat)
         dark = tuple(max(0, c - 22) for c in region_mat)
@@ -1652,6 +1655,13 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
             gx, gy = rng.randrange(1, size - s), rng.randrange(1, size - s)
             col = light if rng.random() < 0.6 else dark
             pygame.draw.rect(surf, col, (gx, gy, s * rng.choice((1, 2)), s))
+        dA, dB = t["detailA"], t["detailB"]
+        for _ in range(3):
+            gx, gy = rng.randrange(1, size - s), rng.randrange(1, size - s)
+            pygame.draw.rect(surf, dA, (gx, gy, s * rng.choice((1, 2)), s // 2))
+        for _ in range(2):
+            gx, gy = rng.randrange(1, size - s), rng.randrange(1, size - s)
+            pygame.draw.rect(surf, dB, (gx, gy, s, s))
         bank.tile_cache[cache_key] = surf
         return surf
 
