@@ -197,13 +197,19 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   butterflies and frogs in the jungle; chickens, dogs and cats in the village;
   rats, bats and ghosts in the castle; lizards, salamanders and bats in the
   volcano; pigeons, rats and cats in the city.
-- **Damaging hazards** (lava 6 HP, spikes 5, fire 4, thorns 2, frost 1) dot
-  the middle band of each level — they hurt while you stand on them but are
-  never placed so they could seal a corridor.
+- **Damaging hazards** dot the middle band of each level, themed to the land:
+  **lava** pools in the volcano (6 HP), **spike** traps in the castle and city
+  (5 HP), **fire** in the village, castle, volcano and city (4 HP). They hurt
+  while you stand on them — the damage is throttled to once per second by your
+  invulnerability window — but are never placed where they could seal a
+  corridor or a rescue route. (Two more hazard tiles are defined in the config:
+  thorns and frost, which are not generated on any level yet.)
 - **Soft ground slows you down**: water, swamp, sand and mud tiles are all
   walkable, but your movement speed drops to 50% while you are standing on
-  them. Swamp and mud pools sit inside the swamp regions, sand drifts along
-  beach shores, and shallow water you can wade or swim across.
+  them. Soft ground covers the floor of the swamp/sand/mud themed sub-regions
+  (so the jungle's swamp and mud pools, the village's and volcano's sand, and
+  the castle's and city's mud), plus a handful of small drifts scattered
+  around the corridor; shallow river water you can wade or swim across.
 - Each map is split into **themed sub-regions** that match its setting and each
   has its own ground color and props: the jungle contains a meadow, a swamp, a
   river crossing, a mushroom grove and a vine thicket; the village has crop
@@ -289,8 +295,14 @@ monkey_game/
                          #   enemy sight ranges, per-theme palettes, tile ids,
                          #   hazard damage, soft-ground tiles, walk-behind
                          #   structure encoding (height/kind/width), win rules
-  story.py               # the full storyline, level defs (names, themes,
-                         #   bosses, region clues), title-screen text
+  story.py               # the full storyline, level defs the game reads
+                         #   (ids, names, themes, region-clue intro text) and
+                         #   title-screen text. The per-level boss tuples,
+                         #   rescue_text, LEVEL_FAMILY and the Banana Power
+                         #   / PK move tables are reference data only — no
+                         #   gameplay code reads them (real boss durability
+                         #   lives in config.BOSS_MAX_HP, attacks in
+                         #   entities.Poacher, win rules in config)
   sprites.py             # procedural pixel-art sprites (hero/family walk
                          #   cycle, poachers, tiles, fire, tall structures)
                          #   + 5x5 pixel font for title text
@@ -318,9 +330,10 @@ the render path:
 - Each level's static ground is **pre-rendered once** into a single surface
   (keyed by level, map seed and theme) and blitted as one camera-window
   blit. Only animated tiles (water, lava, fire) are drawn per frame, and
-  their surfaces are cached per shimmer frame. The build costs 0.18-0.39 s
-  per level, so it runs during `load_level` — behind the level's story screen
-  — instead of hitching the first gameplay frame.
+  their surfaces are cached per shimmer frame. The build costs roughly
+  0.1-0.3 s per level (0.11 s for the 120x65 jungle up to 0.29 s for the
+  292x69 city), so it runs during `load_level` — behind the level's story
+  screen — instead of hitching the first gameplay frame.
 - Only poachers within **12 tiles** of the hero are simulated per frame
   (`ACTIVE_ENEMY_RANGE`); the far ones keep their last pose. No sightline
   reaches past the visible screen, so update cost stays flat as levels grow.
@@ -352,13 +365,18 @@ printing `ALL REMAKE TESTS PASSED`:
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tests/test_game.py
 ```
 
-It covers, per level: map shape and the 1.25x length growth, spawn/cage
-reachability and hazard-route protection, hazard and soft-ground tiles; then
-for gameplay: 8-way movement and wall sliding, camera scrolling, enemy patrol
-and chase, ranged foes moving under fire (and every boss doing so on all five
-levels), the melee swing window and the wedged-foe fix, the frozen-distant-
-enemy rule, poachers slowed by the soft ground under THEIR own feet, cage
-rescue and the win condition, coconut cooldown / speed / range / diagonal
-throws, Banana Power scaling and carry-over, over-max hearts, a full
-five-level playthrough to the victory cutscene, and headless renders of every
-screen state.
+It checks, per level: the map shape and the 1.25x length growth, spawn and
+enemy placement rules, cage reachability (including a `CAGE_CORRIDOR_W`-wide
+route), themed sub-regions present, and the hazard route-protection rule. Then
+for gameplay: 8-way movement, wall collision, camera scrolling, enemy patrol,
+chase, diagonal approach (the wedged-foe fix), enemies moving inside the real
+game loop while far ones stay frozen, weapon mix and the melee/ranged sightline
+radii, ranged foes firing while advancing (and every boss doing so on all five
+levels), cage rescue and the win condition, single-file family following, tall
+walk-behind structures, cage walk-over, enemy solidity and touch damage,
+coconut attack / health bar / cooldown / speed / range / diagonal throws,
+Banana Power gains and carry-over, over-max hearts, a full five-level
+playthrough to the victory cutscene, headless renders of every screen state,
+regional art and tile edge blending, wall diversity, knockback wall safety,
+water and soft-ground slowdown for the hero, poachers slowed by the soft
+ground under THEIR own feet, and the tail spin.

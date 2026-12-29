@@ -11,9 +11,10 @@ touching the draw path:
 - Each level's static ground is pre-rendered into one surface (`_get_ground`,
   keyed by level/map seed/theme) and blitted as a single camera-window blit.
   Only animated tiles (water, lava, fire) are drawn per frame, and their
-  surfaces are cached per shimmer frame. Building the layer costs 0.18-0.39 s
-  per level, so `load_level` does it up front instead of hitching the first
-  gameplay frame.
+  surfaces are cached per shimmer frame. Building the layer costs ~0.1-0.3 s
+  per level (measured 0.11 s for the 120x65 jungle up to 0.29 s for the
+  292x69 city), so `load_level` does it up front instead of hitching the
+  first gameplay frame.
 - Only poachers within ACTIVE_ENEMY_RANGE (12 tiles) are simulated per frame
   (`_active_poachers`); the far ones keep their last pose, which keeps update
   cost flat as levels grow. Off-screen poachers are also culled from drawing.
@@ -57,11 +58,11 @@ from .config import MELEE_ATTACK_WINDOW
 
 # Only poachers within this many pixels of the hero are updated per frame.
 # The rest keep their last pose until the hero approaches them. Distant
-# enemies can't affect the hero anyway — even the widest sightline (9
-# tiles) plus their attack reach stay well inside this radius — so freezing
-# their AI off screen costs nothing and keeps the per-frame update cost
-# flat as levels grow. A frozen enemy never drifts, so it cannot sneak up
-# on the hero while asleep.
+# enemies can't affect the hero anyway — even the widest sightline
+# (RANGED_SIGHT_RANGE, 9 tiles) plus their attack reach stay well inside this
+# 12-tile radius — so freezing their AI off screen costs nothing and keeps
+# the per-frame update cost flat as levels grow. A frozen enemy never drifts,
+# so it cannot sneak up on the hero while asleep.
 ACTIVE_ENEMY_RANGE = 12 * SPRITE_SIZE
 
 # melee strike reach: the distance at which a machete poacher's swing lands
@@ -350,8 +351,8 @@ class Game:
         self.bullets = []
 
         # Pre-render the level's ground layer HERE rather than lazily on the
-        # first draw. Building it costs 0.18-0.39s (one blit per tile of a
-        # 292x69 level); done lazily that lands on the first gameplay frame
+        # first draw. Building it costs ~0.1-0.3s (one blit per tile, up to a
+        # 292x69 city); done lazily that lands on the first gameplay frame
         # as a visible one-frame hitch, whereas here it is absorbed by the
         # level-transition/story screen that is already on screen.
         self._get_ground()
@@ -464,8 +465,8 @@ class Game:
         now = pygame.time.get_ticks()
         keys = pygame.key.get_pressed()
         self._refresh_solids()
-        # cages and live poachers are solid: the player cannot walk through
-        # them until the cage is freed / the poacher is beaten
+        # live poachers are solid rects (walls come from the tile grid, cages
+        # and water are walkable by design — see Game._refresh_solids)
         self.player.update(dt, keys, self.grid, self.solid_objects)
 
         # record trail for the family followers. Sampled every few pixels of
@@ -483,7 +484,8 @@ class Game:
         # family follows single-file behind the hero
         self.update_followers(dt)
 
-        # cages: touch to rescue a family member (cages are solid until freed)
+        # cages: walk over one to rescue a family member (cages are never
+        # solid — see config.SOLID_TILES / Game._refresh_solids)
         for cage in self.cages:
             if not cage["used"] and self.player.rect.colliderect(cage["rect"].inflate(-4, -4)):
                 cage["used"] = True

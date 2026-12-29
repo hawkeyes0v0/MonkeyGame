@@ -20,7 +20,7 @@ proportion:
 - Walk-behind structures are encoded in a decor id as height + kind + width
   (see tall_id/tall_height/tall_type/tall_width); only the base tile is solid
   and the art covers walkable TALL_BEHIND tiles.
-- Win rules: a level is cleared once the boss is defeated AND exactly
+- Win rules: a level is cleared once the boss is defeated AND at least
   FAMILY_PER_LEVEL (2) family members are freed; the exit portal only appears
   then, opening on the tile where the boss died.
 """
@@ -183,14 +183,19 @@ FIRE = 7          # castle/city/volcano: flames
 SPIKES = 8        # castle/dungeon: spike traps
 THORNS = 9        # jungle/village: thorn patches
 ICE = 10           # castle/volcano chill: slippery frost (slows, minor damage)
+# NOTE: THORNS and ICE are defined here and priced in HAZARD_DAMAGE below, but
+# world.THEME_HAZARDS never places them, so no generated level currently
+# contains either. Adding a theme entry is all it takes to switch them on.
 HAZARD_TILES = {LAVA, FIRE, SPIKES, THORNS, ICE}
 # damage per second while standing on each hazard
 HAZARD_DAMAGE = {LAVA: 6, FIRE: 4, SPIKES: 5, THORNS: 2, ICE: 1}
 
-# --- Soft ground tiles (walkable, but the hero moves at half speed) ---
+# --- Soft ground tiles (walkable, but whatever stands on them moves at half
+#     speed: the hero and the poachers alike) ---
 # Stamped by the level builder onto the floor of themed sub-regions whose
-# ground material is soft (swamp, desert sand, mud) plus a few scattered
-# drifts. They never damage the hero — they just make him wade.
+# ground material is soft (swamp, desert sand, mud) plus a handful of small
+# drifts scattered along the corridor. They never damage you — they just make
+# you wade, and they slow the chase too.
 SWAMP = 11         # murky bog
 SAND = 12          # loose sand / ash
 MUD = 13           # trodden mud

@@ -19,11 +19,12 @@ exit portal is NOT generated — it opens on the tile where the boss dies, see
 `game._spawn_portal`). Poachers spawn only in the middle band, always at least
 ENEMY_MIN_SPAWN_DIST from the spawn; so do the two family cages, which is what
 makes a rescue a real journey into the middle of the level. Dead-end maze
-pockets branch off the corridor, and theme-appropriate damaging hazards (lava,
-fire, spikes, thorns, frost) are placed only on tiles that cannot seal the
+pockets branch off the corridor, and theme-appropriate hazards (lava, fire,
+spikes — the two remaining config hazards, thorns and frost, are defined but
+not placed by any theme yet) go down only on tiles that cannot seal the
 corridor. Soft ground (water, swamp, sand, mud) is stamped onto the floor of
-regions whose material is soft, plus a few scattered drifts, so wading is a
-speed penalty rather than a wall.
+regions whose material is soft, plus a handful of small drifts scattered along
+the corridor, so wading is a speed penalty rather than a wall.
 
 Generation order matters: the spine is carved, themed sub-regions claim their
 blobs, dead-end pockets and hazards are punched through them, tall walk-behind
@@ -307,6 +308,10 @@ def _safe_zones(spine, safe_band=SAFE_BAND):
 # Each theme gets hazards you would expect for its setting, plus maze-like
 # dead-end pockets branching off the main corridor. Hazards are placed on
 # FLOOR tiles in the middle band only (never in the safe start/end areas).
+# Only WATER, FIRE, SPIKES and LAVA are listed: config.THORNS and config.ICE
+# are defined (with damage 2 and 1) but no theme places them yet, so they never
+# reach a generated map. WATER is also in config.SLOW_TILES, so the jungle's
+# "hazards" are really the walkable river water that slows the hero.
 THEME_HAZARDS = {
     # theme: (hazard id, weight) — placed in pockets and corridor edges
     "jungle":  [(WATER, 2)],
@@ -1023,8 +1028,9 @@ def build_level(theme_name, seed=None, level_index=0):
                 grid[y][x] = WALL
                 decor[y][x] = 0
 
-    # mark cage tiles as CAGE (solid until freed); exits stay empty — the
-    # portal opens where the boss dies, at runtime, marked EXIT then
+    # mark cage tiles as CAGE (walkable art the hero touches to free a family
+    # member — CAGE is not in SOLID_TILES); exits stay empty — the portal
+    # opens where the boss dies, at runtime, marked EXIT then
     for (cy, cx) in cages:
         grid[cy][cx] = CAGE
         # a region ground-material marker must never sit on a cage tile

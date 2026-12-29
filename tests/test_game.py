@@ -600,11 +600,8 @@ def main():
         "the two members should stand one gap apart, not stacked"
     print("single-file family follow: OK")
 
-    # --- 5b. cages and enemies are solid: player cannot walk through ---
-    g3 = Game(screen, map_seed=4242)
-    g3.new_game()
-    g3.state = "playing"
-
+    # --- 5b. enemy spawn placement: every poacher stands on a walkable tile
+    #         (cages are walk-over, so an enemy may share a cage tile) ---
     # every enemy must spawn on a walkable tile (the invisible-enemy bug).
     # NOTE: build_level marks cage tiles as CAGE *after* returning the enemy
     # list, so an enemy may share a tile with a cage — that is fine, the cage

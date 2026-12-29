@@ -50,19 +50,22 @@ WHY THE POACHERS TOOK THE FAMILY (the full storyline, now with extra silliness):
 """
 
 # Level definitions in trail order. Each entry:
+#   id          : stable slug (tests key their diagnostics on it)
 #   name        : display name
 #   theme       : palette key
-#   boss        : (name, hp, attack, banana_power)
-#   areas       : the themed sub-regions the generator can place on this
-#                 level (mirrors config.REGIONS[theme]); the level intro
-#                 text clues the player about them, since the cages can hide
-#                 in any of these areas
+#   boss        : (name, hp, attack, banana_power) — REFERENCE ONLY, see the
+#                 note above LEVEL_FAMILY: the real boss is config.BOSS_MAX_HP
+#                 with entities.Poacher's attack
+#   areas       : the themed sub-regions of this level (mirrors
+#                 config.REGIONS[theme], which is what the generator actually
+#                 reads); the intro text clues the player about them, since
+#                 the cages can hide in any of these areas. REFERENCE ONLY.
 #   intro       : story text shown when the level loads. It includes a CLUE
 #                 about where the level map leads (its themed areas), where
 #                 the two family cages may hide (hidden among those areas —
 #                 the generator scatters them there) and where the boss and
 #                 his exit portal await (the far end of the trail).
-#   rescue_text : shown when the last cage of the level is freed
+#   rescue_text : REFERENCE ONLY flavor text, never shown by the game
 LEVELS = [
     {
         "id": "jungle",
@@ -204,6 +207,15 @@ LEVELS = [
         ),
     },
 ]
+
+# ---------------------------------------------------------------------------
+# Reference data. The blocks below (LEVEL_FAMILY, BANANA_POWER_MOVES/PSI_MOVES)
+# and the per-level "boss" tuples / "rescue_text" strings in LEVELS above are
+# NOT read by any gameplay code — the real boss durability lives in
+# config.BOSS_MAX_HP, its attacks in entities.Poacher, and the win rules in
+# config.FAMILY_PER_LEVEL. They document the intended story so future content
+# has somewhere to live; nothing in the shipped game depends on them.
+# ---------------------------------------------------------------------------
 
 # Family members caged per level (in trail order)
 LEVEL_FAMILY = {
