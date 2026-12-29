@@ -5,10 +5,10 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$DIR" || exit 1
 
 if command -v python3 >/dev/null 2>&1; then
-    exec python3 "$DIR/play.py"
+    exec python3 "$DIR/play.py" "$@"
 fi
 if command -v python >/dev/null 2>&1; then
-    exec python "$DIR/play.py"
+    exec python "$DIR/play.py" "$@"
 fi
 
 echo "[MonkeyGame] Python 3 not found."

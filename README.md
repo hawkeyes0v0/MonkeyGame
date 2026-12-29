@@ -104,6 +104,16 @@ pip install pygame-ce
 python main.py        # use python3 on macOS/Linux
 ```
 
+You can also start directly on a chosen level (1-based; values beyond the
+last level clamp to it) with a chosen world seed:
+
+```bash
+python main.py --level 3 --seed 777
+```
+
+`play.py`, `play.sh` and `play.bat` forward any parameters through to the
+game, so `./play.sh --level 3` works too.
+
 ## 4. Play
 
 1. Press **Enter/Space** on the title screen, then step through the story
@@ -119,8 +129,9 @@ python main.py        # use python3 on macOS/Linux
 5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
    quarters; you start with 5 hearts = 20 HP). Pick up **bananas** (every
    5th one heals 4 HP and +1 Banana Power) and **hearts** (+8 HP; eaten at
-   full health they push you above max). Press **R** after a game over to
-   return to the title and try again.
+   full health they push you above max). You carry **3 lives**: each death
+   revives you on the spot at full health, and the third death ends the run.
+   Press **R** after a game over to start a fresh run right away.
 6. Rescued family members follow you single-file behind the monkey,
    EarthBound-style. Clear all **five lands** to see the ending.
 
@@ -159,7 +170,7 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 | Z / X / Space | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
 | Enter / Space (title, story) | Start game / continue past a story screen |
 | Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
-| R | After game over: return to the title screen and play again |
+| R | After game over: start a fresh run immediately (3 lives) |
 | Escape | Quit |
 
 ## How to play

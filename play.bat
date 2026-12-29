@@ -6,13 +6,13 @@ cd /d "%~dp0"
 
 where py >nul 2>nul
 if %errorlevel%==0 (
-    py -3 play.py
+    py -3 play.py %*
     goto :eof
 )
 
 where python >nul 2>nul
 if %errorlevel%==0 (
-    python play.py
+    python play.py %*
     goto :eof
 )
 

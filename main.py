@@ -1,8 +1,12 @@
 """Monkey Family United: The Moon Banana Quest — EarthBound-style RPG entry point.
 
-Run with:  python main.py
+Run with:  python main.py [--level N] [--seed N]
+
+  --level N  start the run on level N (1-based; clamped to the last level)
+  --seed N   world map seed (defaults to 12345)
 """
 
+import argparse
 import os
 import sys
 
@@ -15,6 +19,18 @@ from monkey_game.config import SCREEN_W, SCREEN_H
 from monkey_game.game import Game
 
 
+def parse_args(argv=None):
+    """Parse launch parameters. --level is 1-based for humans; Game clamps
+    it to the valid range internally."""
+    parser = argparse.ArgumentParser(description="Launch Monkey Family United")
+    parser.add_argument("--level", type=int, default=1,
+                        help="start level, 1-based (default: 1)")
+    parser.add_argument("--seed", type=int, default=12345,
+                        help="world map seed")
+    args = parser.parse_args(argv)
+    return max(1, args.level), args.seed
+
+
 def main():
     pygame.init()
     pygame.display.set_caption("Monkey Family United: The Moon Banana Quest")
@@ -25,7 +41,8 @@ def main():
         screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), flags)
     except pygame.error:
         screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
-    game = Game(screen)
+    start_level, seed = parse_args()
+    game = Game(screen, map_seed=seed, start_level=start_level - 1)
     game.run()
 
 

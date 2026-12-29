@@ -244,6 +244,12 @@ def tall_id(height, kind=0, width=1):
     return (TALL_BASE + height * TALL_KIND_STEP
             + kind * TALL_WIDTH_STEP + width)
 
+# --- Lives ---
+# Lives the hero starts a new game with. Each death (HP reaching 0) costs
+# one life and revives him in place; running out on a death ends the run
+# (e.g. 3 lives => two revivals, the third death is GAME OVER).
+STARTING_LIVES = 3
+
 # --- Enemy durability (coconut hits to defeat) ---
 MELEE_MAX_HP = 2    # machete poacher
 RANGED_MAX_HP = 3   # rifle poacher

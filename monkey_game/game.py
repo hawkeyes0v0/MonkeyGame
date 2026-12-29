@@ -25,7 +25,10 @@ touching the draw path:
   transparent black instead of the bar and visibly fringes the text.
 
 The HUD hearts read 4 HP each and show halves and quarters, so fractional
-damage and over-max healing are both legible.
+damage and over-max healing are both legible. The hero carries STARTING_LIVES
+lives: a death revives him in place at full health until the last life is
+gone (see Game._lose_life). A run can also start on any level via the
+--level launch parameter (see main.py).
 """
 
 import collections
@@ -36,7 +39,7 @@ import pygame
 
 from . import story
 from .config import (SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR,
-                     FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES)
+                     FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES, STARTING_LIVES)
 from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
@@ -145,11 +148,16 @@ def _wrap_text(text: str, font: pygame.font.Font, max_w: int) -> list[str]:
 
 
 class Game:
-    def __init__(self, screen, map_seed=12345):
+    def __init__(self, screen, map_seed=12345, start_level=0):
         self.screen = screen
         self.clock = pygame.time.Clock()
         self.bank = SpriteBank()
         self.map_seed = map_seed
+        # level the hero starts on (0-based); clamped to the last level.
+        # The title prompt still starts a normal run from level 1, so this
+        # only takes effect when the game is launched with a start level.
+        self.start_level = max(0, min(int(start_level), len(story.LEVELS) - 1))
+        self.lives = STARTING_LIVES
         self.state = "title"
         self.running = True
         self.cutscene_start = 0.0     # wall-clock time the victory cutscene began
@@ -212,6 +220,7 @@ class Game:
         # HUD text caches: re-rendered only when the text actually changes
         self._hud_stats_txt = None
         self._hud_stats_str = None
+        self._hud_stats_lives = None
         self._hud_name_txt = None
         self._hud_name_lvl = None
         self._msg_txt = None
@@ -221,8 +230,11 @@ class Game:
 
     # ------------------------------------------------------------------
     def new_game(self):
-        self.level_index = 0
+        """Start a fresh run: full lives, the configured start level, and a
+        new hero (no Banana Power carry-over across runs)."""
+        self.level_index = self.start_level
         self.levels_cleared = 0
+        self.lives = STARTING_LIVES
         self.player = Monkey(self, 0, 0)
         self.player.freed = []
         self.followers = []
@@ -231,9 +243,26 @@ class Game:
         self.follower_anim = {}
         self.trail.clear()
         self._trail_last = None
-        self.load_level(0)
+        self.load_level(self.level_index)
         self.state = "story"
-        self.story_text = story.LEVELS[0]["intro"] + "\n\n" + self.portal_desc
+        self.story_text = story.LEVELS[self.level_index]["intro"] + "\n\n" + self.portal_desc
+
+    def _lose_life(self):
+        """Called whenever the hero's HP hits 0. Costs one life and revives
+        him at full health right where he fell — unless it was his LAST
+        life, which ends the run (GAME OVER).
+
+        Returns True when the game just ended (caller must stop updating);
+        False when the hero was revived and the frame can carry on."""
+        self.lives -= 1
+        if self.lives <= 0:
+            self.lives = 0
+            self.state = "gameover"
+            return True
+        self.player.hp = self.player.max_hp
+        self.player.inv_until = pygame.time.get_ticks() + 2000
+        self.show_message(f"A life was lost! {self.lives} left.", 2200)
+        return False
 
     def load_level(self, index):
         # Banana Power carries over between levels: remember the old hero's
@@ -391,7 +420,9 @@ class Game:
                 elif self.state in ("gameover", "victory"):
                     if self.state == "gameover":
                         if key == pygame.K_r:
-                            self.state = "title"
+                            # try again: straight back into a fresh run from the
+                            # configured start level (no title detour)
+                            self.new_game()
                     else:
                         # victory cutscene: ENTER/SPACE skips ahead once the
                         # scene has settled, final ENTER quits the game
@@ -503,8 +534,8 @@ class Game:
                 if self.player.hurt(p.attack, now):
                     self._knock_back_player(p.rect)
                     if self.player.hp <= 0:
-                        self.state = "gameover"
-                        return
+                        if self._lose_life():
+                            return
 
         # rifle bullets fly toward the player; contact hurts him
         if self.bullets:
@@ -520,15 +551,15 @@ class Game:
                 survivors.append(b)
             self.bullets = survivors
         if self.player.hp <= 0:
-            self.state = "gameover"
-            return
+            if self._lose_life():
+                return
 
         # hazard tiles (lava, fire, spikes) damage the player while standing
         # on them
         self._hazard_damage(now)
         if self.player.hp <= 0:
-            self.state = "gameover"
-            return
+            if self._lose_life():
+                return
 
         # thrown coconuts: fly, hit poachers, die on walls
         self._update_coconuts(dt)
@@ -1156,12 +1187,15 @@ class Game:
             self._hud_name_lvl = lvl
         hud.blit(self._hud_name_txt, (stats_x, 8))
         # stats line below (re-rendered only when one of its values changes)
-        stats = (f"HP {self.player.hp}   Banana Power {self.player.banana_power}   "
+        stats = (f"HP {self.player.hp}   Lives {self.lives}   "
+                 f"Banana Power {self.player.banana_power}   "
                  f"Bananas {self.player.bananas}   "
                  f"Family {len(self.player.freed)}/5")
-        if self._hud_stats_txt is None or self._hud_stats_str != stats:
+        if (self._hud_stats_txt is None or self._hud_stats_str != stats
+                or self._hud_stats_lives != self.lives):
             self._hud_stats_txt = self.small_font.render(stats, True, (235, 235, 220))
             self._hud_stats_str = stats
+            self._hud_stats_lives = self.lives
         hud.blit(self._hud_stats_txt, (stats_x, 8 + self._hud_name_txt.get_height() + 4))
 
         self.screen.blit(hud, (0, 0))
@@ -1437,6 +1471,12 @@ class Game:
         h = self.bank.font_small.render(hint, True, (235, 235, 220))
         self.screen.blit(t, t.get_rect(center=(SCREEN_W // 2, SCREEN_H // 2 - 30)))
         self.screen.blit(h, h.get_rect(center=(SCREEN_W // 2, SCREEN_H // 2 + 20)))
+        # lives remaining on the run the player just lost (always 0 here —
+        # shown so the count is visible when the game ends)
+        info = self.bank.font_small.render(
+            f"Lives remaining: {self.lives}", True, (150, 150, 140))
+        self.screen.blit(info, info.get_rect(
+            center=(SCREEN_W // 2, SCREEN_H // 2 + 56)))
 
     def draw_party(self):
         """Animated victory scene: the whole monkey family reunited, dancing

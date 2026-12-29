@@ -133,7 +133,8 @@ def main() -> None:
     say("Launching the game ...")
     # run with the repo root as cwd so any relative assets resolve correctly
     os.chdir(REPO_ROOT)
-    sys.exit(subprocess.call([py, MAIN]))
+    # forward any parameters (e.g. --level 3) straight through to the game
+    sys.exit(subprocess.call([py, MAIN] + sys.argv[1:]))
 
 
 if __name__ == "__main__":
