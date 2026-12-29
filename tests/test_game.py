@@ -697,6 +697,10 @@ def main():
                    if all(g4.grid[ry][rx + k] not in SOLID_TILES
                           for k in range(16))), None)
         if rx is not None:
+            # stand the hero in the launch tile so the centered spawn
+            # starts exactly where the flight is measured from
+            g4.player.rect.center = (rx * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                     ry * SPRITE_SIZE + SPRITE_SIZE // 2)
             c = Coconut(g4, ry, rx, "right")
             start_x = c.rect.centerx
             frames = 0

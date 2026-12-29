@@ -432,6 +432,11 @@ class Coconut(pygame.sprite.Sprite):
         self.rect = tile_rect(ty, tx).copy()
         # projectile is smaller than a tile
         self.rect.inflate_ip(-SPRITE_SIZE // 2, -SPRITE_SIZE // 2)
+        # launch from the center of the throwing player's sprite (the tile
+        # rect is only the fallback before the first update wires it up)
+        player = getattr(game, "player", None)
+        if player is not None:
+            self.rect.center = player.rect.center
         self.dead = False
         # launch origin, so the range gate measures exact flight distance
         self._start_x, self._start_y = self.rect.center
