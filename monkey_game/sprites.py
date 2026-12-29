@@ -2175,12 +2175,47 @@ def _hazard_surface(tile_id, theme_name, frame=0):
         return surf
 
     if tile_id == _FIRE_ID:
-        # flickering flames on a charred base
-        surf.fill((40, 20, 16))
-        for fx in range(0, size, s * 3):
-            h = rng.randint(size // 3, size - s)
-            pygame.draw.rect(surf, (232, 92, 40), (fx, size - h, s * 2, h))
-            pygame.draw.rect(surf, (250, 180, 60), (fx + s // 2, size - h, s, h // 2))
+        # Real-feeling flames: several tongues of overlapping triangles in
+        # the black-body-radiation order (deep red base -> orange ->
+        # yellow -> near-white hot core), swaying sideways between the two
+        # animation frames, over a charred ember bed with glowing coals.
+        surf.fill((36, 18, 14))
+        # charred ground texture + ember bed
+        for _ in range(6):
+            gx = rng.randint(0, size - s * 2)
+            gy = rng.randint(size - s * 2, size - s // 2)
+            pygame.draw.rect(surf, (26, 12, 10), (gx, gy, s * 2, s // 2))
+        for _ in range(4):
+            gx = rng.randint(0, size - s)
+            pygame.draw.rect(surf, (200 + rng.randint(0, 55),
+                                    70 + rng.randint(0, 50), 24),
+                             (gx, size - s - rng.randint(0, s // 2),
+                              s, s // 2))
+        # flame tongues: (x center, height fraction, sway direction)
+        tongues = ((size * 0.18, 0.85, 1), (size * 0.42, 1.0, -1),
+                   (size * 0.66, 0.75, 1), (size * 0.86, 0.9, -1))
+        layers = (((214, 62, 24), 1.00),      # deep red outer mantle
+                  ((244, 118, 30), 0.82),     # orange body
+                  ((252, 186, 52), 0.60),     # yellow flame
+                  ((255, 244, 190), 0.36))    # white-hot core
+        sway = (frame % 2) * s // 2           # lean alternates per frame
+        for cx0, hfrac, sdir in tongues:
+            h = int((size - s * 2) * hfrac)
+            base_y = size - s                 # flames rise from the bed
+            top_x = cx0 + sdir * sway * 2     # tip leans with the sway
+            for col, hf in layers:
+                w = max(s, int(s * 2.5 * hf))
+                hh = int(h * hf)
+                tip = (int(top_x * hf + cx0 * (1 - hf)), base_y - hh)
+                pygame.draw.polygon(
+                    surf, col,
+                    [(int(cx0 - w), base_y), (int(cx0 + w), base_y), tip])
+            # a detached ember spark above the tallest tongues
+            if hfrac >= 0.9:
+                pygame.draw.rect(
+                    surf, (255, 210, 120),
+                    (int(top_x), base_y - h - s - (frame % 2) * s // 2,
+                     s // 2 + 1, s // 2 + 1))
         return surf
 
     if tile_id == _SPIKES_ID:
