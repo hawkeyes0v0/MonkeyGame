@@ -863,6 +863,32 @@ def main():
         "mud drift did not blend into the surrounding floor"
     print("tile edge blending: OK (materials dissolve across seams)")
 
+    # --- 9c. wall tiles stay diverse and flow from tile to tile: wall runs
+    #     share scenery across interior sides and only rim the open ones ---
+    _wg = [[world.WALL] * 3 for _ in range(3)]
+    _w_iso = [[world.FLOOR] * 3 for _ in range(3)]
+    _w_iso[1][1] = world.WALL
+    for _theme in ("jungle", "village", "castle", "volcano", "city"):
+        # an interior wall tile (all four sides walled) must differ from the
+        # same position surrounded by floor: the open-side rim is replaced
+        # by scenery that blends into the neighbouring wall tiles
+        _mid = _ts(_b, world.WALL, _theme, 0, 1, 1, edge_grid=_wg)
+        _iso = _ts(_b, world.WALL, _theme, 0, 1, 1, edge_grid=_w_iso)
+        _nd = sum(1 for _x in range(0, 48, 2) for _y in range(0, 48, 2)
+                  if _mid.get_at((_x, _y)) != _iso.get_at((_x, _y)))
+        assert _nd > 8, \
+            f"{_theme} wall did not blend its open sides into the run"
+        # the wall blend result is cached per mask
+        assert _ts(_b, world.WALL, _theme, 0, 1, 1, edge_grid=_wg) is _mid, \
+            f"{_theme} wall blend cache missed"
+    # variant variety: two different wall positions render different tiles
+    _wa = _ts(_b, world.WALL, "jungle", 0, 0, 0)
+    _wb = _ts(_b, world.WALL, "jungle", 0, 2, 3)
+    _ndiff = sum(1 for _x in range(0, 48, 4) for _y in range(0, 48, 4)
+                 if _wa.get_at((_x, _y)) != _wb.get_at((_x, _y)))
+    assert _ndiff > 20, "wall variants are too uniform across tiles"
+    print("wall diversity: OK (runs blend, variants vary)")
+
     # --- 10. victory cutscene: field reunion -> walk home -> THE END ---
     import pygame as _pg
     g2.cutscene_start = _pg.time.get_ticks() / 1000.0

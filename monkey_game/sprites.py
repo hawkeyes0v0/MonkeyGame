@@ -1717,6 +1717,21 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
     variant = (tile_x * 17 + tile_y * 31) % 16
     animated = tile_id in (WATER, _LAVA_ID, _FIRE_ID)
     frame_key = frame % 2 if animated else 0
+    # Wall flow mask: which of the four sides of a WALL tile are bordered by
+    # more wall (0=up 1=right 2=down 3=left). Interior sides blend their
+    # scenery into the neighbour's instead of drawing a hard edge, so a run
+    # of wall tiles reads as one continuous feature.
+    wall_mask = None
+    if tile_id == WALL and edge_grid is not None:
+        wall_mask = 0
+        for side, (ny, nx) in enumerate(((tile_y - 1, tile_x),
+                                         (tile_y, tile_x + 1),
+                                         (tile_y + 1, tile_x),
+                                         (tile_y, tile_x - 1))):
+            if (0 <= ny < len(edge_grid)
+                    and 0 <= nx < len(edge_grid[ny])
+                    and edge_grid[ny][nx] == WALL):
+                wall_mask |= 1 << side
     # Edge-blend variant: 1..15 when the tile borders a different material
     # (corridor vs region, region vs region, soft vs firm ground), 0 for
     # plain tiles. Edges of variant tiles are drawn with the neighbour's
@@ -1768,7 +1783,7 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
         self_mat = region_mat if (tile_id == FLOOR and region_mat is not None) \
             else t["floor"]
         self_soft = _soft_of(tile_id, None)
-        if edge_grid is not None:
+        if edge_grid is not None and edge_decor is not None:
             # (side, neighbor material, neighbor soft family), side:
             # 0=up 1=right 2=down 3=left
             edges = []
@@ -1802,7 +1817,7 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
             if edges:
                 evariant = 1 + sum(1 << s for s, _, _ in edges)
     cache_key = (theme_name, tile_id, variant, frame_key, region_mat,
-                 evariant, edge_key)
+                 evariant, edge_key, wall_mask or 0)
     cached = bank.tile_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -1968,97 +1983,239 @@ def tile_surface(bank, tile_id, theme_name, frame=0, tile_x=0, tile_y=0,
 
     if tile_id == WALL:
         # Each region's walls are built from that setting's own scenery:
-        # jungle = tree trunks + dense bush walls, village = timber-framed
-        # adobe, castle = cut-stone masonry, volcano = basalt rock with lava
-        # seams, city = concrete facade with lit windows.
+        # jungle = layered tree trunks, vines and canopy, village = timber-
+        # framed adobe, castle = cut-stone masonry, volcano = basalt with
+        # lava seams, city = concrete facade with lit windows. Walls blend
+        # their scenery across sides that are bordered by more wall (masks
+        # from the neighbor grid) and carry more per-tile variety.
         surf.fill(t["wall"])
+        wm = wall_mask or 0
+
+        def _open_sides():
+            """Sides whose wall border is not itself a wall tile."""
+            return [side for side in range(4) if not (wm & (1 << side))]
+
+        def _edge_band(side, col):
+            """Paint a full-length scenery band along an open side."""
+            if side == 0:
+                pygame.draw.rect(surf, col, (0, 0, size, s))
+            elif side == 2:
+                pygame.draw.rect(surf, col, (0, size - s, size, s))
+            elif side == 3:
+                pygame.draw.rect(surf, col, (0, 0, s, size))
+            else:
+                pygame.draw.rect(surf, col, (size - s, 0, s, size))
+
+        def _edge_dots(side, col, n=2):
+            """Scatter dots along an open side so scenery spills over it."""
+            for i in range(n):
+                pos = rng.randrange(s, size - s * 2)
+                if side == 0:
+                    pygame.draw.rect(surf, col, (pos, 0, s, s))
+                elif side == 2:
+                    pygame.draw.rect(surf, col, (pos, size - s, s, s))
+                elif side == 3:
+                    pygame.draw.rect(surf, col, (0, pos, s, s))
+                else:
+                    pygame.draw.rect(surf, col, (size - s, pos, s, s))
+
         if theme_name == "jungle":
-            # dense jungle bush wall: layered leaf clumps over dark undergrowth
+            # layered canopy: dark undergrowth, varied leaf clumps, vines
+            # and a woody trunk woven through. Trunks reach the top of the
+            # tile so vertical wall runs read as one tall tree line.
             pygame.draw.rect(surf, (26, 52, 32), (0, 0, size, size))
-            for _ in range(14):
+            for _ in range(14 + variant % 5):
                 gx = rng.randrange(-s, size)
                 gy = rng.randrange(-s, size)
                 r = rng.randrange(s * 2, s * 4)
-                col = rng.choice(((34, 74, 42), (44, 92, 50), t["wall2"], (58, 108, 58)))
+                col = rng.choice(((34, 74, 42), (44, 92, 50), t["wall2"],
+                                  (58, 108, 58), (72, 126, 66),
+                                  (24, 44, 30)))
                 pygame.draw.circle(surf, col, (gx, gy), r)
-            # a few lighter leaf highlights on the upper clumps
+            # lighter leaf highlights on the upper clumps
             for _ in range(6):
                 gx = rng.randrange(size)
                 gy = rng.randrange(size // 2)
-                pygame.draw.circle(surf, (112, 150, 74), (gx, gy), rng.randrange(s, s * 2))
-            # woody trunk strips woven through the foliage
-            for _ in range(2):
+                pygame.draw.circle(surf, (112, 150, 74), (gx, gy),
+                                   rng.randrange(s, s * 2))
+            # hanging vines drop from the top edge so canopy rows connect
+            for _ in range(2 + variant % 3):
+                vx = rng.randrange(s, size - s)
+                vlen = rng.randrange(size // 2, size - s)
+                pygame.draw.line(surf, (58, 108, 58), (vx, 0),
+                                 (vx + rng.randrange(-s, s + 1), vlen), s // 2)
+                pygame.draw.circle(surf, (96, 140, 70),
+                                   (vx + rng.randrange(-s, s + 1), vlen), s)
+            # woody trunk strips: variant-dependent count and position,
+            # full height so vertical runs read as one continuous trunk
+            for _ in range(2 + variant % 3):
                 gx = rng.randrange(s, size - s * 2)
                 pygame.draw.rect(surf, (74, 52, 34), (gx, 0, s * 2, size))
                 pygame.draw.rect(surf, (96, 68, 44), (gx + s // 2, 0, s, size))
-            # dark rim so wall tiles read as solid against the floor
-            pygame.draw.rect(surf, (16, 34, 22), (0, 0, size, size), s // 2)
+                # bark notch highlights
+                for _ in range(2):
+                    ny = rng.randrange(size)
+                    pygame.draw.rect(surf, (60, 42, 28),
+                                     (gx + s // 2, ny, s, s // 2))
+            # roots spread along an open bottom so the tree line meets the
+            # ground instead of stopping dead
+            if not (wm & (1 << 2)):
+                for _ in range(3):
+                    rx = rng.randrange(s, size - s * 2)
+                    pygame.draw.line(surf, (74, 52, 34), (rx, size - s * 2),
+                                     (rx + rng.randrange(-s * 2, s * 2 + 1),
+                                      size - s // 2), s)
         elif theme_name == "village":
-            # adobe wall with exposed timber framing and a tiled cap
+            # adobe wall with exposed timber framing and a tiled cap. The
+            # cap tiles run the full width so roof rows stay continuous;
+            # variant-dependent number of braces breaks up long runs.
             surf.fill((172, 132, 88))
             pygame.draw.rect(surf, (140, 104, 66), (0, 0, size, s * 2))
-            for _ in range(6):
+            for _ in range(6 + variant % 4):
                 gx, gy = rng.randrange(size), rng.randrange(s * 2, size)
                 pygame.draw.rect(surf, (196, 156, 108), (gx, gy, s * 2, s))
-            # timber posts and a diagonal brace
-            pygame.draw.rect(surf, (92, 62, 44), (0, 0, s, size))
-            pygame.draw.rect(surf, (92, 62, 44), (size - s, 0, s, size))
-            pygame.draw.line(surf, (92, 62, 44), (s, s * 2), (size - s, size - s * 2), s)
-            # terracotta tile cap along the top
+            # a few adobe blocks with visible seams
+            for _ in range(3 + variant % 3):
+                bx = rng.randrange(s, size - s * 3)
+                by = rng.randrange(s * 3, size - s * 3)
+                pygame.draw.rect(surf, (150, 116, 76),
+                                 (bx, by, s * 3, s * 2), 1)
+            # timber posts: left/right posts only on open sides so interior
+            # joins blend into the neighbour tile
+            if not (wm & (1 << 3)):
+                pygame.draw.rect(surf, (92, 62, 44), (0, 0, s, size))
+            if not (wm & (1 << 1)):
+                pygame.draw.rect(surf, (92, 62, 44), (size - s, 0, s, size))
+            # diagonal braces (1-2 depending on variant)
+            for _ in range(1 + variant % 2):
+                if _ % 2:
+                    pygame.draw.line(surf, (92, 62, 44), (s, s * 2),
+                                     (size - s, size - s * 2), s)
+                else:
+                    pygame.draw.line(surf, (92, 62, 44),
+                                     (size - s, s * 2), (s, size - s * 2), s)
+            # terracotta tile cap along the top, full width for continuity
             for gx in range(0, size, s * 2):
                 pygame.draw.rect(surf, (150, 74, 52), (gx, 0, s * 2, s))
                 pygame.draw.rect(surf, (178, 92, 62), (gx, 0, s, s))
+            # a hanging shutter or window accent on some variants
+            if variant % 3 == 0:
+                wx = rng.randrange(s * 2, size - s * 4)
+                pygame.draw.rect(surf, (70, 48, 36),
+                                 (wx, s * 3, s * 2, s * 2))
+                pygame.draw.rect(surf, (140, 96, 60),
+                                 (wx + s // 2, s * 3 + s // 2, s, s))
         elif theme_name == "castle":
-            # cut-stone masonry: offset courses with mortar lines
+            # cut-stone masonry: offset courses with mortar lines and
+            # variant-dependent block sizes; occasional arched niche or
+            # banner keeps long hall walls from looking uniform
             surf.fill(t["wall"])
             pygame.draw.rect(surf, t["wall2"], (0, 0, size, s))
-            for gy in range(s, size, s * 2):
+            course_h = s * 2 + (s if variant % 2 else 0)
+            for gy in range(s, size, course_h):
                 off = (gy // (s * 2) % 2) * (size // 4)
-                pygame.draw.line(surf, (34, 36, 48), (0, gy), (size, gy), s // 2)
+                pygame.draw.line(surf, (34, 36, 48), (0, gy), (size, gy),
+                                 s // 2)
                 for gx in range(off, size, size // 2):
-                    pygame.draw.line(surf, (34, 36, 48), (gx, gy), (gx, min(size, gy + s * 2)), s // 2)
+                    pygame.draw.line(surf, (34, 36, 48), (gx, gy),
+                                     (gx, min(size, gy + course_h)), s // 2)
             # chiselled highlights on a couple of stones
             for _ in range(3):
                 gx = rng.randrange(size - s * 2)
                 gy = rng.randrange(s, size - s)
-                pygame.draw.line(surf, (110, 110, 130), (gx, gy), (gx + s * 2, gy), s // 2)
+                pygame.draw.line(surf, (110, 110, 130), (gx, gy),
+                                 (gx + s * 2, gy), s // 2)
+            if variant % 5 == 0:
+                # arched wall niche
+                nx0 = size // 2 - s
+                pygame.draw.rect(surf, (24, 26, 38),
+                                 (nx0, s * 3, s * 3, size - s * 6))
+                pygame.draw.arc(surf, (24, 26, 38),
+                                (nx0, s * 2, s * 3, s * 3), 0, 3.14159, s)
+            elif variant % 5 == 2:
+                # hanging banner
+                pygame.draw.rect(surf, (110, 40, 46),
+                                 (size // 2 - s, s * 2, s * 2, size // 2))
+                pygame.draw.rect(surf, (200, 170, 90),
+                                 (size // 2 - s, s * 2 + size // 4, s * 2,
+                                  s // 2))
         elif theme_name == "volcano":
-            # jagged basalt rock face split by glowing lava seams
+            # jagged basalt rock face split by glowing lava seams. Crack
+            # count varies with the tile so seams read as a vein network
+            # crossing the whole wall rather than repeating identical cells.
             surf.fill((52, 30, 32))
-            for _ in range(9):
+            for _ in range(9 + variant % 4):
                 gx, gy = rng.randrange(-s, size), rng.randrange(-s, size)
                 pts = [(gx, gy), (gx + s * 3, gy + s), (gx + s * 2, gy + s * 3),
                        (gx - s, gy + s * 2)]
-                col = rng.choice(((70, 40, 40), (88, 48, 42), t["wall2"]))
+                col = rng.choice(((70, 40, 40), (88, 48, 42), t["wall2"],
+                                  (44, 26, 28)))
                 pygame.draw.polygon(surf, col, pts)
-            # glowing cracks
-            for _ in range(3):
+            # glowing cracks, count depends on variant
+            for _ in range(3 + variant % 3):
                 x0, y0 = rng.randrange(size), rng.randrange(size)
                 pygame.draw.line(surf, (214, 78, 36), (x0, y0),
-                                 (min(size, x0 + s * 3), min(size, y0 + s * 2)), s // 2)
+                                 (min(size, x0 + s * 3),
+                                  min(size, y0 + s * 2)), s // 2)
                 pygame.draw.line(surf, (255, 140, 60), (x0, y0),
-                                 (min(size, x0 + s * 2), min(size, y0 + s)), s // 2)
-            pygame.draw.rect(surf, (30, 16, 18), (0, 0, size, size), s // 2)
+                                 (min(size, x0 + s * 2),
+                                  min(size, y0 + s)), s // 2)
+            # a molten seam runs along the bottom on open-bottom tiles so
+            # lava veins connect between wall runs
+            if not (wm & (1 << 2)):
+                pygame.draw.rect(surf, (214, 78, 36),
+                                 (0, size - s, size, s // 2))
         elif theme_name == "city":
-            # concrete facade panel with lit windows and a steel ledge
+            # concrete facade panel: window grid density varies with the
+            # variant, steel ledge spans the full width, occasional vent
+            # or panel seam breaks up long facades
             surf.fill((44, 48, 62))
-            pygame.draw.rect(surf, t["wall2"], (s, s, size - s * 2, size - s * 2))
-            for _ in range(3):
+            pygame.draw.rect(surf, t["wall2"],
+                             (s, s, size - s * 2, size - s * 2))
+            n_win = 3 + variant % 3
+            for _ in range(n_win):
                 gx = rng.randrange(s, size - s * 3)
                 gy = rng.randrange(s, size - s * 4)
                 window = pygame.Rect(gx, gy, s * 2, s * 3)
                 pygame.draw.rect(surf, (28, 32, 46), window)
                 lit = rng.random() < 0.6
-                pygame.draw.rect(surf, (255, 214, 120) if lit else (80, 170, 200),
+                pygame.draw.rect(surf, (255, 214, 120) if lit
+                                 else (80, 170, 200),
                                  window.inflate(-s, -s), 1)
-            # horizontal steel ledge + rivets
+            if variant % 4 == 2:
+                # ventilation unit
+                vx = rng.randrange(s, size - s * 3)
+                pygame.draw.rect(surf, (60, 66, 84),
+                                 (vx, s * 4, s * 3, s * 2))
+                for i in range(3):
+                    pygame.draw.rect(surf, (30, 34, 48),
+                                     (vx + s, s * 4 + i * s // 2, s * 2,
+                                      s // 4))
+            # horizontal steel ledge + rivets, full width for continuity
             pygame.draw.rect(surf, (70, 76, 94), (0, size - s * 2, size, s))
             for gx in range(s, size, s * 3):
-                pygame.draw.rect(surf, (110, 118, 138), (gx, size - s * 2 + s // 2, s // 2, s // 2))
+                pygame.draw.rect(surf, (110, 118, 138),
+                                 (gx, size - s * 2 + s // 2, s // 2,
+                                  s // 2))
+        # soft, scenery-specific rim only on sides facing non-wall tiles:
+        # wall runs share their texture with neighbours instead of every
+        # cell getting a hard border, so the run reads as one feature
+        _rim_cols = {
+            "jungle": ((16, 34, 22), (96, 140, 70)),
+            "village": ((120, 88, 56), (178, 92, 62)),
+            "castle": ((34, 36, 48), (110, 110, 130)),
+            "volcano": ((30, 16, 18), (255, 140, 60)),
+            "city": ((28, 32, 46), (110, 118, 138)),
+        }.get(theme_name, ((20, 20, 28), t["wall2"]))
+        for side in _open_sides():
+            _edge_band(side, _rim_cols[0])
+            _edge_dots(side, _rim_cols[1], n=1 + variant % 2)
         if variant % 4 == 0:
             pygame.draw.line(surf, t["wall2"], (0, 0), (size, 0), s // 2)
-        if variant % 4 == 1:
-            pygame.draw.line(surf, BLACK, (size - s // 2, 0), (size - s // 2, size), s // 2)
+        if variant % 4 == 1 and not (wm & (1 << 1)):
+            pygame.draw.line(surf, BLACK,
+                             (size - s // 2, 0), (size - s // 2, size),
+                             s // 2)
         bank.tile_cache[cache_key] = surf
         return surf
 
