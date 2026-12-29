@@ -280,6 +280,14 @@ def tall_type(decor_id):
         return _TALL_TYPE_TABLE[decor_id]
     return -1
 
+# --- Tail spin attack ---
+# The hero's melee spin: press C and he whips his tail in a full circle,
+# knocking every poacher inside the radius back. Radius is measured in tiles
+# from the hero's center; the cooldown keeps it from being spammed.
+TAIL_SPIN_RADIUS = 3       # tiles (3 blocks in every direction)
+TAIL_SPIN_COOLDOWN = 900   # ms between spins
+TAIL_SPIN_DURATION = 300   # ms of spin animation
+
 # --- Lives ---
 # Lives the hero starts a new game with. Each death (HP reaching 0) costs
 # one life and revives him in place; running out on a death ends the run

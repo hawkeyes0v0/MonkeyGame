@@ -39,7 +39,9 @@ import pygame
 
 from . import story
 from .config import (SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR,
-                     FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES, STARTING_LIVES)
+                     FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES, STARTING_LIVES,
+                     TAIL_SPIN_RADIUS, TAIL_SPIN_COOLDOWN,
+                     TAIL_SPIN_DURATION)
 from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
@@ -190,6 +192,17 @@ class Game:
         self.story_text = ""
         self.coconuts = []          # live thrown-coconut projectiles
         self.last_coconut = -10_000  # ms timestamp of last throw (cooldown)
+        # tail spin attack: last spin start (ms) and the cached visual
+        # surfaces (rebuilt when the theme changes)
+        self.last_spin = -10_000
+        self._spin_ring = None
+        self._spin_ring_theme = None
+        self._spin_pos = None       # hero position the live rings follow
+        self._spin_base = None      # current hero sprite (for the spin frame)
+        self._spin_key = None       # (theme, dir, frame) _spin_base was taken for
+        self._spin_rot = None       # (key, angle) cache of the rotated spin
+        # sprite — the angle is quantized to 15 degrees, so a hero whose
+        # pose stays still mid-spin skips re-rotating entirely
         # Font stack (module-level caches mean re-instantiation is free):
         #   body_font  — general prose (level intros, messages)
         #   small_font — dense stats/HUD text, kept compact on purpose
@@ -442,6 +455,9 @@ class Game:
                     # Z / X / SPACE throws a coconut (Zelda-style attack)
                     if key in (pygame.K_z, pygame.K_x, pygame.K_SPACE):
                         self.throw_coconut()
+                    # C whips the tail in a damaging 3-tile-radius circle
+                    if key == pygame.K_c:
+                        self.tail_spin()
 
     # ------------------------------------------------------------------
     def update_playing(self, dt):
@@ -621,6 +637,117 @@ class Game:
         ty, tx = self.player.tile_pos
         c = Coconut(self, ty, tx, self.player.move_dir)
         self.coconuts.append(c)
+
+    def tail_spin(self):
+        """Melee tail-spin attack: the hero whips his tail in a full circle,
+        damaging every poacher within TAIL_SPIN_RADIUS tiles of his center
+        (3 blocks in every direction, circle-shaped). Rate-limited by a
+        cooldown; the same boosted damage as a coconut applies."""
+        now = pygame.time.get_ticks()
+        if now - self.last_spin < TAIL_SPIN_COOLDOWN:
+            return
+        self.last_spin = now
+        # remember the center the rings are anchored to: the hero can keep
+        # walking during the spin, and the rings sweep around where the
+        # attack happened, not the hero's current position
+        self._spin_pos = self.player.rect.center
+        cx, cy = self._spin_pos
+        radius_px = TAIL_SPIN_RADIUS * SPRITE_SIZE
+        hit_any = False
+        for p in self.poachers:
+            if p.dead:
+                continue
+            ex, ey = p.rect.center
+            dx, dy = ex - cx, ey - cy
+            if dx * dx + dy * dy <= radius_px * radius_px:
+                if p.hit(self.coconut_damage()):
+                    self._kill_poacher(p)
+                hit_any = True
+        if not hit_any:
+            self.show_message("Tail spin! No poachers in range", 900)
+
+    def _spin_active(self):
+        """True while the tail-spin animation is playing (used to swap the
+        hero's normal sprite for a rotated spin frame)."""
+        if self._spin_pos is None:
+            return False
+        elapsed = pygame.time.get_ticks() - self.last_spin
+        return 0 <= elapsed <= TAIL_SPIN_DURATION
+
+    def _draw_spinning_player(self, screen, cam_x, cam_y):
+        """Blit the hero's current sprite rotated around his center, so the
+        tail whips around the body while the spin plays. The rotation angle
+        sweeps a full turn across the animation; the surface is rebuilt only
+        when the direction/frame/theme changes (caching keeps the per-frame
+        cost to one rotate + blit)."""
+        p = self.player
+        now = pygame.time.get_ticks()
+        key = (self.current_theme, p.dir, p.anim_frame)
+        if self._spin_base is None or self._spin_key != key:
+            self._spin_base = self.bank.monkey[(p.dir, p.anim_frame)]
+            self._spin_key = key
+        # quantize the angle so consecutive frames of a still hero reuse the
+        # cached rotation (the spin only lasts 300 ms; ~18 frames at 60 fps)
+        angle = int((now - self.last_spin) / TAIL_SPIN_DURATION * 24) * 15
+        if (self._spin_rot is None or self._spin_rot[0] != key
+                or self._spin_rot[1] != angle):
+            self._spin_rot = (key, angle,
+                              pygame.transform.rotate(self._spin_base, -angle))
+        rotated = self._spin_rot[2]
+        screen_rect = rotated.get_rect(center=p.rect.center)
+        screen.blit(rotated, (screen_rect.x - cam_x,
+                              screen_rect.y - cam_y))
+
+    def _get_spin_ring(self):
+        """Cached tail-spin visual: two concentric rings (outer = full
+        attack radius, inner = a fainter trailing ring) drawn as SRCALPHA
+        surfaces, rebuilt only when the theme changes."""
+        theme = self.current_theme
+        if self._spin_ring is not None and self._spin_ring_theme == theme:
+            return self._spin_ring
+        t = THEMES[theme]
+        acc = tuple(min(255, c + 60) for c in t["accent"])
+        r = TAIL_SPIN_RADIUS * SPRITE_SIZE
+        size = r * 2 + 8
+        outer = pygame.Surface((size, size), pygame.SRCALPHA)
+        pygame.draw.circle(outer, acc + (200,), (size // 2, size // 2), r, 4)
+        pygame.draw.circle(outer, (255, 255, 255, 90),
+                           (size // 2, size // 2), r - 6, 2)
+        inner = pygame.Surface((size, size), pygame.SRCALPHA)
+        pygame.draw.circle(inner, acc + (110,), (size // 2, size // 2),
+                           int(r * 0.6), 3)
+        self._spin_ring = (outer, inner)
+        self._spin_ring_theme = theme
+        return self._spin_ring
+
+    def _draw_tail_spin(self, screen, cam_x, cam_y):
+        """Overlay the expanding spin rings while the animation is live.
+        Two rings sweep outward on a staggered delay so the tail reads as
+        whipping past the hero in a circle."""
+        if self._spin_ring is None:
+            return
+        now = pygame.time.get_ticks()
+        elapsed = now - self.last_spin
+        if elapsed < 0 or elapsed > TAIL_SPIN_DURATION:
+            return
+        outer, inner = self._get_spin_ring()
+        if self._spin_pos is None:
+            return
+        cx, cy = self._spin_pos
+        progress = elapsed / TAIL_SPIN_DURATION
+        for surf, delay in ((outer, 0.0), (inner, 0.35)):
+            p = (progress - delay) / (1.0 - delay)
+            if p <= 0:
+                continue
+            # rings expand from 60% to 100% of the attack radius and fade
+            scale = 0.6 + 0.4 * p
+            w = int(surf.get_width() * scale)
+            h = int(surf.get_height() * scale)
+            if w < 4 or h < 4:
+                continue
+            scaled = pygame.transform.smoothscale(surf, (w, h))
+            scaled.set_alpha(int(255 * (1.0 - p) ** 1.5))
+            screen.blit(scaled, (cx - w // 2 - cam_x, cy - h // 2 - cam_y))
 
     def coconut_damage(self):
         """Damage of one coconut throw: base 1, boosted 1.5x for every 10
@@ -939,6 +1066,9 @@ class Game:
         for c in self.coconuts:
             c.draw(screen, self.bank, cam_x, cam_y)
 
+        # tail-spin rings sweep over the actors during the attack
+        self._draw_tail_spin(screen, cam_x, cam_y)
+
         # cages
         for cage in self.cages:
             if not cage["used"]:
@@ -974,7 +1104,12 @@ class Game:
         # second full-sprite blit (plus its health/idle bob) every frame the
         # hero was visible, which is nearly always.
         if not self._behind_structure(cam_x, cam_y, tx0, tx1, ty0, ty1):
-            self.player.draw(screen, self.bank, cam_x, cam_y)
+            if self._spin_active():
+                # mid-spin: draw the hero sprite rotated about his center so
+                # the tail visibly whips around the body
+                self._draw_spinning_player(screen, cam_x, cam_y)
+            else:
+                self.player.draw(screen, self.bank, cam_x, cam_y)
 
         # walk-behind structures (2-5 tile tall trees/buildings/cliffs) are
         # drawn LAST so the hero passes BEHIND them. The player blinks out

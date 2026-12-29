@@ -168,6 +168,7 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 |-----|--------|
 | Arrow keys / WASD | Move (8 directions — hold two movement keys to walk diagonally) |
 | Z / X / Space | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
+| C | **Tail spin**: whip the tail in a full circle, damaging every poacher within a 3-tile radius (900 ms cooldown; same Banana Power boost as coconuts) |
 | Enter / Space (title, story) | Start game / continue past a story screen |
 | Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
 | R | After game over: start a fresh run immediately (3 lives) |
@@ -252,8 +253,10 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   **4** (at base 1 damage per coconut).
 - Defeat poachers by **throwing coconuts** (Z/X/Space, 175 ms cooldown; the
   coconut flies at 18 tiles/sec and falls out of the air after 15 tiles —
-  diagonals are capped slightly shorter, at 95% of that range) or by luring
-  them into hazards. Every kill grants +1 Banana Power.
+  diagonals are capped slightly shorter, at 95% of that range), with the
+  **tail spin** melee attack (C — a full-circle whip that damages every
+  poacher inside a 3-tile radius, 900 ms cooldown), or by luring them into
+  hazards. Every kill grants +1 Banana Power.
 - **Banana Power**: every banana collected and every poacher beaten adds +1 to
   your Banana Power meter, and it **carries over between levels**. Each full
   10 points makes your coconuts hit 1.5x harder, stacked multiplicatively

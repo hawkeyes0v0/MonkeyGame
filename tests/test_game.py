@@ -1218,6 +1218,49 @@ def main():
     print(f"soft-ground tiles: OK (swamp/sand/mud walkable, slowed to "
           f"{sdist}px vs {int(PLAYER_SPEED)}px)")
 
+    # --- tail spin attack: 3-tile-radius circle, cooldown, boosted damage ---
+    # fresh game so the poacher list is untouched by earlier test sections
+    s_game = Game(screen, map_seed=4242)
+    s_game.new_game()
+    s_game.state = "playing"
+    from monkey_game.config import (TAIL_SPIN_RADIUS, TAIL_SPIN_COOLDOWN,
+                                    TAIL_SPIN_DURATION)
+    sty, stx = s_game.player.tile_pos
+    near = Poacher(s_game, sty, stx + 2)       # inside the 3-tile radius
+    near.hp = 2
+    far = Poacher(s_game, sty, stx + 4)        # outside it
+    far.hp = 2
+    s_game.poachers += [near, far]
+    s_game._refresh_solids()
+    s_game.last_spin = -10_000
+    s_game.tail_spin()
+    assert near.hp == 1.0 and far.hp == 2.0, \
+        f"tail spin hit wrong targets: near={near.hp} far={far.hp}"
+    s_game.last_spin = -10_000
+    s_game.tail_spin()
+    assert near.dead, "second spin did not finish the near poacher"
+    assert s_game.player.banana_power >= 1, "spin kill gave no Banana Power"
+    # cooldown: an immediate second spin must be a no-op
+    hp_before = far.hp
+    s_game.tail_spin()
+    assert far.hp == hp_before, "tail spin ignored its cooldown"
+    # radius cutoff: a poacher just outside the circle is untouched
+    cx, cy = s_game.player.rect.center
+    edge = Poacher(s_game, sty, stx + 4)
+    edge.hp = 2
+    edge.rect.center = (cx + TAIL_SPIN_RADIUS * SPRITE_SIZE + 10, cy)
+    s_game.poachers.append(edge)
+    s_game.last_spin = -10_000
+    s_game.tail_spin()
+    assert edge.hp == 2.0, "tail spin hit a poacher outside the radius"
+    # render path: frames during and after the spin animation must draw
+    s_game.last_spin = pygame.time.get_ticks() - TAIL_SPIN_DURATION // 2
+    s_game.draw_playing()
+    s_game.last_spin = pygame.time.get_ticks() - TAIL_SPIN_DURATION - 50
+    s_game.draw_playing()
+    print("tail spin attack: OK (3-tile circle, cooldown, kills reward "
+          "Banana Power)")
+
     print("\nALL REMAKE TESTS PASSED")
     pygame.quit()
 
