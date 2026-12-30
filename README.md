@@ -32,6 +32,71 @@ black-body order (deep red mantle, orange body, yellow flame, white-hot core)
 over a charred bed of glowing embers, with the two animation frames leaning
 the tips in opposite directions so the fire actually flickers.
 
+## Screenshots
+
+Every image below is a real frame captured from the game's own draw path at the
+native 1200x816 window size — run `python3 tools/capture_screenshots.py` to
+regenerate them (see [Project layout](#project-layout)). The hero, the family
+line and the projectiles are staged on the tiles the game itself would use, so
+what you are looking at is what a player sees.
+
+**Title screen** — the hero on the treeline, with the blinking prompt.
+
+![Title screen with the hero on the treeline](screenshots/title.png)
+
+**Chapter intro card** — chapter 3, the Cold Stone Castle, over that land's
+backdrop palette.
+
+![Chapter 3 intro card for the Cold Stone Castle](screenshots/chapter-card.png)
+
+**The five lands.** Each is a window into a world that is far larger than one
+screen; the shots are the views the capture script picks as the most
+feature-rich.
+
+*The Ancient Jungle* — swamp, water and mud slow the hero down, and the cages
+sit off the trail rather than on it.
+
+![Jungle level with swamp and water soft ground](screenshots/jungle.png)
+
+*Kappa-Village* — dirt floors between timber-framed adobe walls.
+
+![Village level with dirt floors and timber walls](screenshots/village.png)
+
+*The Cold Stone Castle* — flagstones and spike traps.
+
+![Castle level with flagstones and spike traps](screenshots/castle.png)
+
+*Madame Cinder's Fortress* — basalt split by glowing lava seams.
+
+![Volcano level with lava pools and basalt walls](screenshots/volcano.png)
+
+*The Smog City* — asphalt streets lined with lit concrete facades.
+
+![City level with asphalt and concrete buildings](screenshots/city.png)
+
+**Combat.** A coconut in flight while a rifle poacher shoots back — ranged foes
+advance while firing, and the hero throws at the same time.
+
+![Combat with coconuts and rifle bullets in flight](screenshots/combat.png)
+
+**Tail spin** — the ring sweeps every poacher within a 3-tile radius.
+
+![Tail spin ring around the hero](screenshots/tail-spin.png)
+
+**The family follows.** Each rescued brother, sister and parent trails the hero
+in a single-file conga line, exactly as the trail buffer positions them.
+
+![Hero with rescued family members trailing behind](screenshots/family.png)
+
+**The Poacher Boss** — the fight at the far end of the trail, with the boss's
+bullets and the hero's coconuts in flight.
+
+![Boss fight with bullets and coconuts in flight](screenshots/boss.png)
+
+**The family is reunited** — the first beat of the victory cutscene.
+
+![Victory cutscene with the family reunited](screenshots/victory.png)
+
 # How to Start and Play the Game
 
 ## 1. Dependencies
@@ -318,6 +383,13 @@ monkey_game/
 tests/
   test_game.py           # headless tests: maps, movement, combat, AI,
                          #   playthrough, UI screens, victory cutscene
+tools/
+  capture_screenshots.py # re-captures the README screenshots headlessly
+                         #   (SDL dummy video driver) from the game's own
+                         #   draw path onto the fixed map seed the tests use
+screenshots/
+  *.png                  # the 1200x816 frames shown at the top of this
+                         #   README; regenerate with the script above
 ```
 
 ## Performance notes
