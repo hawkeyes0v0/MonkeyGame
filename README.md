@@ -48,9 +48,10 @@ difficulty the menu is currently set to.
 
 ![Title screen with the hero on the treeline](screenshots/title.png)
 
-**Options screen** — the main menu's difficulty row and every toggle, opened
-with **O** from the title screen. The selected row's help text is shown under
-the panel, and every change is applied and saved at once.
+**Options screen** — the main menu's difficulty row, every toggle, and the
+restore-defaults row at the bottom, opened with **O** from the title screen.
+The selected row's help text is shown under the panel, and every change is
+applied and saved at once.
 
 ![Options screen listing difficulty and toggles](screenshots/options.png)
 
@@ -211,9 +212,10 @@ game, so `./play.sh --level 3` and `./play.sh --difficulty hard` work too.
 3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
    level's boss** — only then does the exit portal appear, right where the boss
    fell. Step into the portal to travel to the next land.
-4. **Fight** with coconuts: **H** (175 ms cooldown), and whip the tail with
-   **B**. Hold two movement keys to throw **diagonally**. Touching a poacher
-   hurts you, so keep your distance or lure them into hazards.
+4. **Fight**: **H** throws a coconut (175 ms between throws) and **B** whips
+   your tail in a circle around you (900 ms between spins). Hold two movement
+   keys to throw **diagonally**. Touching a poacher hurts you, so keep your
+   distance or lure them into hazards.
 5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
    quarters; you start with 5 hearts = 20 HP). Pick up **bananas** (every
    5th one heals 4 HP and +1 Banana Power) and **hearts** (+8 HP; eaten at
@@ -285,10 +287,12 @@ The individual rows (same screen, arrow down from the difficulty row):
   makes them *alert*: they notice the monkey and scuttle out of his way instead
   of ambling past, so they never block a lane or hide a poacher. **OFF** removes
   them for a cleaner trail.
-- **Hazard damage** — whether lava, fire, spikes, thorns and ice cost HP. The
-  tiles are **always drawn** (they are terrain you can see and plan around);
-  this option only decides whether standing on one hurts. **OFF** turns them
-  into harmless floor art.
+- **Hazard damage** — whether lava, fire and spikes cost HP. Two more hazard
+  tiles (thorns and frost) are priced in `config.py` but no land places them
+  yet, so the option covers the three you can actually stand in. The tiles are
+  **always drawn** (they are terrain you can see and plan around); this option
+  only decides whether standing on one hurts. **OFF** turns them into
+  harmless floor art.
 - **Enemy speed** — multiplier on every poacher pace: patrol, charge, and the
   advance-while-shooting creep ranged poachers use. Choices 0.5x-1.5x.
 - **Enemy sight** — multiplier on how far a poacher notices the monkey before
@@ -304,7 +308,10 @@ The individual rows (same screen, arrow down from the difficulty row):
   your last one ends the run, and **R** after a game over restarts with
   whatever options you have now.
 
-Press **R** on the options screen to restore the normal preset, and
+The bottom of the menu is a **RESTORE DEFAULTS** row, whose value column shows
+the key that runs it: **R** resets every option to the normal preset from
+wherever the cursor happens to be (moving onto that row and pressing
+Left/Right does nothing — there is nothing to cycle there). Then press
 **Enter/Space/Escape** to go back to the title. Escape while the menu is open
 backs out of the menu — it does not quit the game.
 
@@ -318,12 +325,12 @@ backs out of the menu — it does not quit the game.
 | O (title) | Open the **options** screen (difficulty, passive sprites, hazard damage, …) |
 | Arrows / WASD (options) | Move the menu cursor |
 | Left / Right, A / D, Tab (options) | Change the selected option's value |
-| R (options) | Restore the default (normal) options |
+| R (options) | Restore the default (normal) options — works from any row |
 | Enter / Space / Escape (options) | Back to the title screen (Escape here backs out, it does not quit) |
 | Enter / Space (title, story) | Start game / continue past a story screen |
-| Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
-| R | After game over: start a fresh run immediately (with your current options) |
-| Escape | Quit |
+| Enter / Space (victory cutscene) | Skip ahead to "THE END"; a second press there quits the game |
+| R (game over) | Start a fresh run immediately (with your current options) |
+| Escape | Quit (except on the options screen, where it backs out) |
 
 ## How to play
 
@@ -436,7 +443,8 @@ backs out of the menu — it does not quit the game.
 - Clear all five levels to trigger the 17-second victory cutscene: a field
   reunion (0-6 s), the family's walk home to the yurt (6-17 s), then
   **THE END**. The beats are joined by a fade through black rather than a hard
-  cut — ENTER skips ahead to **THE END**, and ENTER there quits the game.
+  cut — ENTER (or SPACE) skips ahead to **THE END**, and a second one there
+  quits the game.
 
 ## Project layout
 
@@ -537,6 +545,13 @@ printing `ALL REMAKE TESTS PASSED`:
 ```bash
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tests/test_game.py
 ```
+
+One environment quirk worth knowing: the suite reads and writes the options
+profile the way the real game does, so the block that covers the menu points
+`HOME` at a throwaway directory for its own duration and removes it afterwards.
+A test run therefore never touches the profile in your real home directory —
+but any test you add *before* that block will write to it, so point `HOME`
+somewhere harmless if you extend the suite.
 
 It checks, per level: the map shape and the 1.25x length growth, spawn and
 enemy placement rules, cage reachability (including a `CAGE_CORRIDOR_W`-wide

@@ -9,7 +9,10 @@ The title screen's main menu opens an options screen built from two layers:
 - Individual OPTIONS: passive sprites, hazard damage, enemy speed, enemy
   sight, enemy contact damage and starting lives. Every one of them is a real
   gameplay lever — see `TOGGLE_KEYS` and the notes in `config.py` for what
-  each feeds into.
+  each feeds into. Their help strings are shown under the panel for whichever
+  row the cursor is on.
+- A RESTORE DEFAULTS row at the bottom, whose value column shows the key that
+  runs it (`R`, from any row).
 
 The data half (`Options`, the presets and the toggle table) is free of any
 gameplay knowledge: it never imports `game` or `entities`. `Game.set_options`
@@ -103,6 +106,9 @@ TOGGLES = (
      "OFF removes them."),
     ("hazard_damage", "HAZARD DAMAGE",
      [("ON", True), ("OFF", False)],
+     # Thorns and frost are priced in config.HAZARD_DAMAGE too, but no theme
+     # in world.THEME_HAZARDS places them, so the help names the three the
+     # hero can actually stand in.
      "Lava, fire and spikes burn you. OFF turns them into harmless floor art."),
     ("enemy_speed", "ENEMY SPEED",
      [(f"{v:.2f}x", v) for v in (0.5, 0.75, 1.0, 1.25, 1.5)],

@@ -36,6 +36,28 @@ lives: a death revives him in place at full health until the last life is gone
 and how hard-hitting the poachers are — comes from the difficulty options the
 title screen's options screen sets (see monkey_game.options); a run can also
 start on any level via the --level launch parameter (see main.py).
+
+Two difficulty numbers scale with the level rather than with the options:
+each poacher's bullet damage is `2 + level_index` (the boss `3 + level_index`)
+and it is the contact-damage option that decides how much of it the hero
+actually loses. Hits-to-kill, on the other hand, stay fixed per weapon class
+(2/3/4 — `Poacher.MAX_HP_BY_WEAPON`) so a fight always reads the same.
+
+Keymap (Game.handle_events is the single place the discrete keys are read;
+held movement keys are polled in entities.Monkey.update):
+
+  playing   H throws a coconut, B whips the tail spin. Nothing else attacks,
+            so a stray Space or Enter can never fire a weapon on a screen
+            where those keys mean "start" or "continue".
+  title     O opens the options screen (checked before the start keys, so O
+            can never be mistaken for starting a run); Enter/Space start.
+  options   arrows/WASD move the cursor, Left/Right/A/D/Tab change a value,
+            R restores the normal preset; the screen owns every key while it
+            is open, so Escape backs out instead of quitting.
+  story     Enter/Space advance.
+  victory   Enter/Space skip to "THE END", and a second one exits the game.
+  gameover  R starts a fresh run with the current options.
+  anywhere  Escape quits (except inside the options screen, above).
 """
 
 import collections
@@ -1966,8 +1988,8 @@ class Game:
 
     def _draw_cutscene_fade(self, elapsed, beat_start, beat_end):
         """Veil a beat in black at both of its ends, over CUTSCENE_FADE
-        seconds. Skipping ahead with ENTER lands exactly on a beat boundary,
-        so "THE END" is never left sitting under a veil."""
+        seconds. Skipping ahead with ENTER/SPACE puts the clock exactly on a
+        beat boundary, so "THE END" is never left sitting under a veil."""
         alpha = 0.0
         if elapsed > beat_end - CUTSCENE_FADE:
             alpha = 1.0 - max(0.0, (beat_end - elapsed) / CUTSCENE_FADE)

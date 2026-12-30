@@ -1,9 +1,13 @@
 """Monkey Family United: The Moon Banana Quest — EarthBound-style RPG entry point.
 
-Run with:  python main.py [--level N] [--seed N]
+Run with:  python main.py [--level N] [--seed N] [--difficulty easy|normal|hard]
 
-  --level N  start the run on level N (1-based; clamped to the last level)
-  --seed N   world map seed (defaults to 12345)
+  --level N       start the run on level N (1-based; clamped to the last level)
+  --seed N        world map seed (defaults to 12345)
+  --difficulty    apply a difficulty preset for this launch only: it beats the
+                  saved profile but does NOT rewrite what the options screen
+                  saved (see monkey_game/options.py). Omit it and the game
+                  starts on whatever difficulty was last chosen.
 """
 
 import argparse

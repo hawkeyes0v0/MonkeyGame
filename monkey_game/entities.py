@@ -17,7 +17,8 @@
   sightline. The boss wields both. Every poacher is also slowed by SOFT
   GROUND — its own tile's `terrain_speed_scale` caps each step — so a hero
   wading a river or trudging sand is never outsprinted by the foes closing on
-  him.
+  him. Their HP is fixed per weapon class; their bullet DAMAGE is what scales
+  with the level (`Game.load_level` overwrites `Poacher.attack`).
 - `Coconut` / `Bullet`: straight-line projectiles with a tile-based range cap
   (diagonals capped slightly shorter than cardinals), consumed by walls or by
   the first target they hit.
@@ -280,8 +281,10 @@ class Poacher(Entity):
     WEAPON_RIFLE = 1
     WEAPON_BOSS = 2
 
-    # hits-to-kill per weapon class: melee falls in 2 hits, ranged in 3,
-    # bosses soak 4 (one hero attack = 1 hp of damage)
+    # HP per weapon class: a base-damage hero hit costs 1, so at base damage
+    # melee falls in 2 hits, ranged in 3 and bosses soak 4. Enemy HP is
+    # float-based, so a Banana-Power-boosted hit (see Game.coconut_damage)
+    # takes a partial pip instead of a whole one.
     MAX_HP_BY_WEAPON = {WEAPON_MACHETE: MELEE_MAX_HP,
                         WEAPON_RIFLE: RANGED_MAX_HP,
                         WEAPON_BOSS: BOSS_MAX_HP}
@@ -293,6 +296,9 @@ class Poacher(Entity):
         self.is_boss = weapon == self.WEAPON_BOSS
         self.max_hp = self.MAX_HP_BY_WEAPON[weapon]
         self.hp = self.max_hp
+        # raw bullet damage; Game.load_level overwrites this with a
+        # level-scaled value (2 + level_index, 3 + level_index for a boss)
+        # and Game.enemy_damage then scales it by the contact-damage option
         self.attack = 3
         self.dead = False
         self.state = "patrol"
