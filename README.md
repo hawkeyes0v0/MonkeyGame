@@ -211,9 +211,9 @@ game, so `./play.sh --level 3` and `./play.sh --difficulty hard` work too.
 3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
    level's boss** — only then does the exit portal appear, right where the boss
    fell. Step into the portal to travel to the next land.
-4. **Fight** with coconuts: **H** (175 ms cooldown). Hold two
-   movement keys to throw **diagonally**. Touching a poacher hurts you, so
-   keep your distance or lure them into hazards.
+4. **Fight** with coconuts: **H** (175 ms cooldown), and whip the tail with
+   **B**. Hold two movement keys to throw **diagonally**. Touching a poacher
+   hurts you, so keep your distance or lure them into hazards.
 5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
    quarters; you start with 5 hearts = 20 HP). Pick up **bananas** (every
    5th one heals 4 HP and +1 Banana Power) and **hearts** (+8 HP; eaten at
@@ -554,8 +554,7 @@ regional art and tile edge blending, wall diversity, knockback wall safety,
 water and soft-ground slowdown for the hero, poachers slowed by the soft
 ground under THEIR own feet, the tail spin, the H / B attack keymap, and the
 options menu: the presets really move the levers the AI reads, each toggle
-gates the behaviour it claims
-to (hazard tiles stop hurting when the damage is off, critters stop spawning
-when passive sprites are off), the menu keys work through the real keydown
-path, and a saved profile survives a restart while a corrupt one falls back to
-the defaults.
+gates the behaviour it claims to (hazard tiles stop hurting when the damage
+is off, critters stop spawning when passive sprites are off), the menu keys
+work through the real keydown path, and a saved profile survives a restart
+while a corrupt one falls back to the defaults.
