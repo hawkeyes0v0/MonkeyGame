@@ -1540,6 +1540,51 @@ def main():
     print("tail spin attack: OK (3-tile circle, cooldown, kills reward "
           "Banana Power)")
 
+    # --- 12d. the attack keymap: H throws, B spins the tail ---
+    # The two attacks are otherwise only reachable by calling Game's methods
+    # directly, so check the real keydown path binds the documented keys and
+    # the OLD ones (Z / X / SPACE / C) are no longer attack inputs.
+    def _attack_keys(in_options=False):
+        """Press each attack key once on a fresh run; return the keys that
+        fired an attack. `in_options` reaches the options screen the way the
+        title's O does, so the menu keeps its own keys instead."""
+        k_game = Game(screen, map_seed=4242)
+        k_game.new_game()
+        k_game.state = "playing"
+        k_game.last_coconut = -10_000
+        k_game.last_spin = -10_000
+        if in_options:
+            # open_options -> set_options -> save writes the profile back to
+            # HOME, which the options block below isolates
+            k_game.open_options()
+        # spy on both attacks through one list of (key, name) records
+        calls = []
+        for name in ("throw_coconut", "tail_spin"):
+            real = getattr(k_game, name)
+
+            def spy(*args, _real=real, _name=name):
+                calls.append(_name)
+                return _real(*args)
+
+            setattr(k_game, name, spy)
+        fired = []
+        for key in (pygame.K_h, pygame.K_b, pygame.K_z, pygame.K_x,
+                    pygame.K_c, pygame.K_SPACE):
+            calls.clear()
+            _press(k_game, key)
+            fired.extend(calls)
+        return fired, k_game
+
+    fired, k_game = _attack_keys()
+    assert fired == ["throw_coconut", "tail_spin"], \
+        f"only H and B may attack, got {fired}"
+    assert k_game.coconuts, "H did not actually spawn a coconut"
+    assert k_game._spin_pos is not None, "B did not actually start a spin"
+
+    fired, _ = _attack_keys(in_options=True)
+    assert not fired, f"attack keys must not fight the menu for input, got {fired}"
+    print("attack keymap: OK (H throws, B spins, old Z/X/Space/C retired)")
+
     # --- 13. main menu options: difficulty presets, toggles, persistence ---
     # A throwaway HOME keeps the test from touching the real profile, and a
     # full-size surface lets the menu actually be drawn (the shared test

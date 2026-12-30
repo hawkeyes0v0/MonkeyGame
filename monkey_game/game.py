@@ -571,11 +571,11 @@ class Game:
                             else:
                                 self.cutscene_start = t - CUTSCENE_END
                 elif self.state == "playing":
-                    # Z / X / SPACE throws a coconut (Zelda-style attack)
-                    if key in (pygame.K_z, pygame.K_x, pygame.K_SPACE):
+                    # H throws a coconut (Zelda-style ranged attack)
+                    if key == pygame.K_h:
                         self.throw_coconut()
-                    # C whips the tail in a damaging 3-tile-radius circle
-                    if key == pygame.K_c:
+                    # B whips the tail in a damaging 3-tile-radius circle
+                    if key == pygame.K_b:
                         self.tail_spin()
 
     # ------------------------------------------------------------------

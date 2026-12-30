@@ -316,7 +316,7 @@ def tall_type(decor_id):
     return -1
 
 # --- Tail spin attack ---
-# The hero's melee spin: press C and he whips his tail in a full circle,
+# The hero's melee spin: press B and he whips his tail in a full circle,
 # knocking every poacher inside the radius back. Radius is measured in tiles
 # from the hero's center; the cooldown keeps it from being spammed.
 TAIL_SPIN_RADIUS = 3       # tiles (3 blocks in every direction)

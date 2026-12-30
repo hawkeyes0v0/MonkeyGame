@@ -211,7 +211,7 @@ game, so `./play.sh --level 3` and `./play.sh --difficulty hard` work too.
 3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
    level's boss** — only then does the exit portal appear, right where the boss
    fell. Step into the portal to travel to the next land.
-4. **Fight** with coconuts: **Z / X / Space** (175 ms cooldown). Hold two
+4. **Fight** with coconuts: **H** (175 ms cooldown). Hold two
    movement keys to throw **diagonally**. Touching a poacher hurts you, so
    keep your distance or lure them into hazards.
 5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
@@ -313,8 +313,8 @@ backs out of the menu — it does not quit the game.
 | Key | Action |
 |-----|--------|
 | Arrow keys / WASD | Move (8 directions — hold two movement keys to walk diagonally) |
-| Z / X / Space | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
-| C | **Tail spin**: whip the tail in a full circle, damaging every poacher within a 3-tile radius (900 ms cooldown; same Banana Power boost as coconuts) |
+| H | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
+| B | **Tail spin**: whip the tail in a full circle, damaging every poacher within a 3-tile radius (900 ms cooldown; same Banana Power boost as coconuts) |
 | O (title) | Open the **options** screen (difficulty, passive sprites, hazard damage, …) |
 | Arrows / WASD (options) | Move the menu cursor |
 | Left / Right, A / D, Tab (options) | Change the selected option's value |
@@ -417,10 +417,10 @@ backs out of the menu — it does not quit the game.
   first hit. Durability scales with threat level: **machete** poachers fall
   to **2** coconut hits, **rifle** poachers to **3**, and the **boss** soaks
   **4** (at base 1 damage per coconut).
-- Defeat poachers by **throwing coconuts** (Z/X/Space, 175 ms cooldown; the
+- Defeat poachers by **throwing coconuts** (H, 175 ms cooldown; the
   coconut flies at 18 tiles/sec and falls out of the air after 15 tiles —
   diagonals are capped slightly shorter, at 95% of that range), with the
-  **tail spin** melee attack (C — a full-circle whip that damages every
+  **tail spin** melee attack (B — a full-circle whip that damages every
   poacher inside a 3-tile radius, 900 ms cooldown), or by luring them into
   hazards. Every kill grants +1 Banana Power.
 - **Banana Power**: every banana collected and every poacher beaten adds +1 to
@@ -552,8 +552,9 @@ Banana Power gains and carry-over, over-max hearts, a full five-level
 playthrough to the victory cutscene, headless renders of every screen state,
 regional art and tile edge blending, wall diversity, knockback wall safety,
 water and soft-ground slowdown for the hero, poachers slowed by the soft
-ground under THEIR own feet, the tail spin, and the options menu: the presets
-really move the levers the AI reads, each toggle gates the behaviour it claims
+ground under THEIR own feet, the tail spin, the H / B attack keymap, and the
+options menu: the presets really move the levers the AI reads, each toggle
+gates the behaviour it claims
 to (hazard tiles stop hurting when the damage is off, critters stop spawning
 when passive sprites are off), the menu keys work through the real keydown
 path, and a saved profile survives a restart while a corrupt one falls back to
