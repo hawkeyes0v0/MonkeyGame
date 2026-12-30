@@ -346,7 +346,7 @@ class Poacher(Entity):
         # standing inside the hero's body trading blows). Melee foes lunge
         # within the short melee radius.
         ranged = self.weapon != self.WEAPON_MACHETE
-        sight = RANGED_SIGHT_RANGE if ranged else MELEE_SIGHT_RANGE
+        sight = self._sight_range(ranged)
         spotted = dist < sight
         self.state = ("patrol" if not spotted else
                       ("shoot" if ranged else "chase"))
@@ -370,9 +370,10 @@ class Poacher(Entity):
                     # every boss (all five levels) moves under fire at the
                     # hero-relative pace so it can never be pinned in place
                     speed = (self._hero_speed(player)
-                             * CHASE_SPEED_FRACTION)
+                             * CHASE_SPEED_FRACTION
+                             * self.game.enemy_speed_scale)
                 else:
-                    speed = RANGED_CHASE_SPEED
+                    speed = RANGED_CHASE_SPEED * self.game.enemy_speed_scale
                 gx, gy = px - mx, py - my
                 length = max(1.0, math.hypot(gx, gy))
                 vx = gx / length * speed
@@ -392,14 +393,16 @@ class Poacher(Entity):
 
         # chasing is computed relative to the hero's ACTUAL pace (terrain
         # penalties included), so a chasing poacher is always a little
-        # slower than the hero — even while he wades or trudges
+        # slower than the hero — even while he wades or trudges. The pace
+        # itself carries the difficulty's ENEMY SPEED option (1.0 on Normal).
         melee = self.weapon != self.WEAPON_RIFLE
+        speed_scale = self.game.enemy_speed_scale
         if spotted:
             if melee:
                 # melee foes charge at half the hero's walking pace — slower
                 # than the ranged rifle foes they escort — so a determined
                 # hero always outpaces a machete charge
-                speed = MELEE_CHASE_SPEED
+                speed = MELEE_CHASE_SPEED * speed_scale
                 # The attack window is wider than the chase standoff: a foe
                 # hovering at the standoff distance still attacks (instead of
                 # getting stuck just out of range), and once the hero drifts
@@ -441,10 +444,11 @@ class Poacher(Entity):
                 if best is not None:
                     tx, ty = best[1], best[2]
             else:
-                speed = self._hero_speed(player) * CHASE_SPEED_FRACTION
+                speed = (self._hero_speed(player) * CHASE_SPEED_FRACTION
+                         * speed_scale)
                 tx, ty = px, py
         else:
-            speed = ENEMY_PATROL_SPEED
+            speed = ENEMY_PATROL_SPEED * speed_scale
             if now > self.wander_until:
                 self.wander_dir = self._rng.choice(list(DIR_VECTORS))
                 self.wander_until = now + self._rng.randint(600, 1800)
@@ -488,6 +492,16 @@ class Poacher(Entity):
             self.anim_frame = int(self.anim) % 3
         else:
             self.anim_frame = 0
+
+    def _sight_range(self, ranged=False):
+        """Distance at which this foe notices the hero, in pixels.
+
+        Ranged foes see from twice as far as melee ones (a rifle scope), and
+        the difficulty options scale BOTH radii together so the ratio the AI
+        is tuned around never changes: only how far down the trail a poacher
+        spots you does."""
+        base = RANGED_SIGHT_RANGE if ranged else MELEE_SIGHT_RANGE
+        return base * self.game.enemy_sight_scale
 
     def _hero_speed(self, player):
         """The hero's CURRENT movement speed in px/s, including the terrain
@@ -693,7 +707,19 @@ class Pickup(pygame.sprite.Sprite):
 
 
 class Animal(pygame.sprite.Sprite):
-    """A harmless themed critter that wanders its level (birds, rats, pigeons...)."""
+    """A harmless themed critter that wanders its level (birds, rats, pigeons...).
+
+    Critters are the game's "passive sprites": they never attack and cannot be
+    attacked, and the difficulty option of the same name decides both whether
+    the level spawns any at all (see Game.load_level) and what they do while
+    one is on screen.
+
+    ON  (the easy preset): the critter is ALERT — it notices the monkey from
+        a short radius and scampers away, so it never blocks a lane or hides
+        a poacher behind it.
+    OFF (the normal/hard presets): the critter simply ambles past, which is
+        the classic behaviour this game shipped with.
+    """
 
     def __init__(self, game, ty, tx, sprite_key):
         super().__init__()
@@ -708,9 +734,35 @@ class Animal(pygame.sprite.Sprite):
         self.speed = ANIMAL_SPEED * random.uniform(0.6, 1.4)  # px/sec
         self.hop = random.random() * 6
         self.walk_frame = 0       # 2-frame walk cycle, 0 while idle
+        # radius (px) within which an ALERT critter flees the monkey
+        self.flee_range = ANIMAL_SPEED * 260
 
-    def update(self, dt, grid):
+    @property
+    def alert(self):
+        """True while the difficulty options want critters to run from the
+        hero. Defaults to the classic ambling behaviour if a caller built an
+        Animal without a game that knows about the options."""
+        return bool(getattr(self.game, "options_passive_sprites", False))
+
+    def _flee_dir(self, player):
+        """The cardinal direction straight away from the hero (the critter
+        only ever walks on the four directions), used solely while the
+        passive-sprite option is ON. Standing exactly on top of it counts as
+        "flee right" rather than dividing by zero."""
+        dx = self.rect.centerx - player.rect.centerx
+        dy = self.rect.centery - player.rect.centery
+        if abs(dx) >= abs(dy):
+            return "right" if dx >= 0 else "left"
+        return "down" if dy >= 0 else "up"
+
+    def update(self, dt, grid, player=None):
         now = pygame.time.get_ticks()
+        if player is not None and self.alert and \
+                math.dist(self.rect.center, player.rect.center) <= self.flee_range:
+            # ALERT: the monkey is close enough to see, so cut the idle
+            # timer short and head for open ground instead of ambling on
+            self.dir = self._flee_dir(player)
+            self.move_until = now + 300
         if now > self.move_until:
             # idle now and then, then pick a new direction
             if random.random() < 0.3:

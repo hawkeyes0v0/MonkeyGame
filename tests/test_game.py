@@ -5,16 +5,20 @@ Run: SDL_VIDEODRIVER=dummy python3 tests/test_game.py
 
 import math
 import os
+import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pygame
 
+from monkey_game import options as O
 from monkey_game import story
 from monkey_game.config import (SOLID_TILES, CAGE, EXIT, FLOOR, WALL,
                                 FAMILY_PER_LEVEL, CAGES_PER_LEVEL,
-                                HAZARD_TILES)
+                                HAZARD_TILES, SCREEN_W, SCREEN_H, LAVA,
+                                STARTING_LIVES)
 from monkey_game.game import Game
 from monkey_game import world
 from monkey_game.entities import (SPRITE_SIZE, Poacher, blocks_tile,
@@ -1535,6 +1539,172 @@ def main():
     s_game.draw_playing()
     print("tail spin attack: OK (3-tile circle, cooldown, kills reward "
           "Banana Power)")
+
+    # --- 13. main menu options: difficulty presets, toggles, persistence ---
+    # A throwaway HOME keeps the test from touching the real profile, and a
+    # full-size surface lets the menu actually be drawn (the shared test
+    # screen is 1x1).
+    _home = tempfile.mkdtemp(prefix="monkey_opts_")
+    _old_home = os.environ.get("HOME")
+    os.environ["HOME"] = _home
+    try:
+        _opts_screen = pygame.Surface((SCREEN_W, SCREEN_H))
+        o_game = Game(_opts_screen, map_seed=4242)
+
+        # defaults are the classic tuning: an untouched game plays as shipped
+        assert o_game.options.difficulty == O.DEFAULT_DIFFICULTY
+        assert o_game.options.as_dict() == O.DIFFICULTY_PRESETS[O.DEFAULT_DIFFICULTY]
+        assert o_game.lives == STARTING_LIVES, "title lives ignore the option"
+
+        # presets really do move the levers the AI reads, and hard is harder
+        o_game.options.apply_preset("easy"); o_game.set_options(o_game.options, save=False)
+        easy = (o_game.enemy_speed_scale, o_game.enemy_sight_scale,
+                o_game.enemy_damage(2), o_game.options_lives)
+        o_game.options.apply_preset("hard"); o_game.set_options(o_game.options, save=False)
+        hard = (o_game.enemy_speed_scale, o_game.enemy_sight_scale,
+                o_game.enemy_damage(2), o_game.options_lives)
+        assert easy[0] < 1.0 < hard[0], f"speed presets wrong: {easy} {hard}"
+        assert easy[1] < 1.0 < hard[1], f"sight presets wrong: {easy} {hard}"
+        assert easy[2] < hard[2], f"damage presets wrong: {easy} {hard}"
+        assert easy[3] > hard[3], f"life presets wrong: {easy} {hard}"
+        # contact damage can never be scaled to zero: a foe stays a threat
+        o_game.options.enemy_contact = 0.1
+        o_game.set_options(o_game.options, save=False)
+        assert o_game.enemy_damage(1) >= 1, "contact damage went to zero"
+
+        # the menu edits a COPY of the live profile, so scrolling through it
+        # never touches the saved choices and a value change reaches the run
+        # the moment it is made (there is no confirm button)
+        o_game.options.apply_preset("normal")
+        o_game.set_options(o_game.options, save=False)
+        o_game.state = "title"
+        live = o_game.options
+        _press(o_game, pygame.K_o)
+        assert o_game.state == "options", "O did not open the options screen"
+        assert o_game.options_screen is not live, \
+            "the options screen must edit a copy, not the live profile"
+        assert o_game.options is live, "opening the menu swapped the profile"
+        # cursor-only keys move the cursor and never rewrite the profile
+        _press(o_game, pygame.K_DOWN)
+        _press(o_game, pygame.K_DOWN)
+        assert o_game.options_screen.selected_key() == \
+            o_game.options_screen.rows[2], "the cursor did not move down"
+        # a value change is adopted and saved at once
+        o_game.options_screen.select_row(
+            o_game.options_screen.rows.index("lives"))
+        _press(o_game, pygame.K_RIGHT)
+        assert o_game.options_screen.selected_key() == "lives"
+        assert o_game.options_lives == 5, "lives row did not cycle"
+        assert o_game.options_screen.difficulty is None, \
+            "a hand-tweaked option must show as CUSTOM, not a preset"
+        assert o_game.options is not live and o_game.options.lives == 5, \
+            "a menu edit did not adopt the edited profile"
+        assert live.lives == STARTING_LIVES, \
+            "a menu edit reached the profile it was copied from"
+        # R on the options screen restores the tuning the game shipped with
+        _press(o_game, pygame.K_r)
+        assert o_game.options.difficulty == O.DEFAULT_DIFFICULTY, \
+            "R did not restore the default options"
+        assert o_game.options_lives == STARTING_LIVES, \
+            "restoring the defaults did not reach the run"
+        # leaving the menu keeps the adopted profile and returns to the title
+        _press(o_game, pygame.K_RETURN)
+        assert o_game.state == "title", "ENTER did not leave the menu"
+        assert o_game.options is o_game.options_screen, \
+            "leaving the menu did not keep the adopted profile"
+        # a run started from the title uses the lives option
+        _press(o_game, pygame.K_RETURN)
+        assert o_game.state in ("story", "playing"), \
+            "the title did not start a run"
+        assert o_game.lives == o_game.options_lives, \
+            "a new run ignored the lives option"
+        # ESCAPE quits from the title; inside the menu it only backs out
+        o_game.state = "title"
+        _press(o_game, pygame.K_ESCAPE)
+        assert not o_game.running, "ESCAPE on the title must still quit"
+
+        # hazard damage is a real gate: the same tile hurts or does not
+        o_game.options.apply_preset("normal")
+        o_game.set_options(o_game.options, save=False)
+        o_game.new_game()
+        o_game.state = "playing"
+        # the hero's own tile is guaranteed walkable and hazard-free, so use
+        # it rather than hunting for an open tile elsewhere on the map
+        ty, tx = o_game.player.tile_pos
+        o_game.grid[ty][tx] = LAVA
+        o_game.player.rect.center = (tx * SPRITE_SIZE + SPRITE_SIZE // 2,
+                                     ty * SPRITE_SIZE + SPRITE_SIZE // 2)
+        hp = o_game.player.hp
+        o_game.options.hazard_damage = False
+        o_game.set_options(o_game.options, save=False)
+        o_game.player.inv_until = 0
+        o_game._hazard_damage(pygame.time.get_ticks())
+        assert o_game.player.hp == hp, "hazards hurt with the option OFF"
+        o_game.options.hazard_damage = True
+        o_game.set_options(o_game.options, save=False)
+        o_game.player.inv_until = 0
+        o_game._hazard_damage(pygame.time.get_ticks())
+        assert o_game.player.hp < hp, "hazards never hurt with the option ON"
+        # the tile is still DRAWN when the damage is off (it is terrain)
+        o_game.draw_playing()
+
+        # passive sprites: OFF spawns no critters, ON spawns them, and an
+        # alert critter (option ON) flees the hero instead of ambling on
+        o_game.options.apply_preset("normal")
+        o_game.set_options(o_game.options, save=False)
+        o_game.new_game()
+        assert not o_game.options_passive_sprites and not o_game.animals, \
+            "normal preset should not spawn critters"
+        o_game.options.apply_preset("easy")
+        o_game.set_options(o_game.options, save=False)
+        o_game.new_game()
+        assert o_game.animals, "easy preset did not spawn critters"
+        critter = o_game.animals[0]
+        assert critter.alert, "critter is not alert with the option ON"
+        critter.rect.center = o_game.player.rect.center
+        before = critter.dir
+        critter.dir = "down"
+        critter.move_until = 0
+        critter.update(1 / 60, o_game.grid, player=o_game.player)
+        assert critter.dir != "down" or critter.dir == before, \
+            "an alert critter never changes direction"
+        o_game.options.passive_sprites = False
+        o_game.set_options(o_game.options, save=False)
+        assert not critter.alert, "critter stayed alert with the option OFF"
+
+        # sight scaling is applied where the AI reads it, not just stored
+        o_game.options.apply_preset("hard")
+        o_game.set_options(o_game.options, save=False)
+        o_game.new_game()
+        foe = o_game.poachers[0]
+        wide = foe._sight_range()
+        o_game.options.apply_preset("easy")
+        o_game.set_options(o_game.options, save=False)
+        assert foe._sight_range() < wide, "sight option does not reach the AI"
+
+        # the profile persists across a restart and is reloaded on boot
+        o_game.options.apply_preset("hard")
+        o_game.set_options(o_game.options)
+        assert os.path.exists(O.Options.default_path()), "profile not written"
+        assert O.Options.load().difficulty == "hard", "profile did not reload"
+        # a corrupt or foreign profile must fall back to the defaults
+        with open(O.Options.default_path(), "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        assert O.Options.load().difficulty == O.DEFAULT_DIFFICULTY, \
+            "a corrupt profile broke the load path"
+
+        # both screens render from the real draw path
+        o_game.open_options()
+        o_game.draw_options()
+        o_game.state = "title"
+        o_game.draw_title()
+        print("main menu options: OK (presets, toggles, menu keys, persistence)")
+    finally:
+        if _old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = _old_home
+        shutil.rmtree(_home, ignore_errors=True)
 
     print("\nALL REMAKE TESTS PASSED")
     pygame.quit()

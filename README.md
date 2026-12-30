@@ -44,6 +44,12 @@ what you are looking at is what a player sees.
 
 ![Title screen with the hero on the treeline](screenshots/title.png)
 
+**Options screen** — the main menu's difficulty row and every toggle, opened
+with **O** from the title screen. The selected row's help text is shown under
+the panel, and every change is applied and saved at once.
+
+![Options screen listing difficulty and toggles](screenshots/options.png)
+
 **Chapter intro card** — chapter 3, the Cold Stone Castle, over that land's
 backdrop palette.
 
@@ -170,19 +176,27 @@ python main.py        # use python3 on macOS/Linux
 ```
 
 You can also start directly on a chosen level (1-based; values beyond the
-last level clamp to it) with a chosen world seed:
+last level clamp to it), on a difficulty preset, and with a chosen world seed:
 
 ```bash
 python main.py --level 3 --seed 777
+python main.py --difficulty easy      # or normal / hard
 ```
 
+`--difficulty` is a one-launch override: it wins over the saved options profile
+but does not rewrite what the options screen saved. Omit it and the game starts
+on whatever difficulty you last chose (normal on a fresh install) — see
+[Difficulty and options](#difficulty-and-options).
+
 `play.py`, `play.sh` and `play.bat` forward any parameters through to the
-game, so `./play.sh --level 3` works too.
+game, so `./play.sh --level 3` and `./play.sh --difficulty hard` work too.
 
 ## 4. Play
 
 1. Press **Enter/Space** on the title screen, then step through the story
-   screens with **Enter/Space**.
+   screens with **Enter/Space**. Want a different challenge? Press **O** on
+   the title screen first and pick a difficulty — see
+   [Difficulty and options](#difficulty-and-options).
 2. Explore with **Arrow keys / WASD** — a scrolling camera keeps the monkey
    centered on the map.
 3. **Rescue the 2 family cages** (walk over a golden cage) **and defeat the
@@ -194,9 +208,10 @@ game, so `./play.sh --level 3` works too.
 5. **Watch your hearts** (top HUD, 1 heart = 4 HP, shown in halves and
    quarters; you start with 5 hearts = 20 HP). Pick up **bananas** (every
    5th one heals 4 HP and +1 Banana Power) and **hearts** (+8 HP; eaten at
-   full health they push you above max). You carry **3 lives**: each death
-   revives you on the spot at full health, and the third death ends the run.
-   Press **R** after a game over to start a fresh run right away.
+   full health they push you above max). You carry **3 lives** (5 on easy,
+   1 on hard — see below): each death revives you on the spot at full health,
+   and losing your last one ends the run. Press **R** after a game over to
+   start a fresh run right away, with the options you last chose.
 6. Rescued family members follow you single-file behind the monkey,
    EarthBound-style. Clear all **five lands** to see the ending.
 
@@ -227,6 +242,63 @@ Free every cage, defeat the King, and the Moon Banana's wish turns the poachers
 into banana trees — a closing cutscene shows the family reunited at home before
 **THE END**.
 
+## Difficulty and options
+
+Press **O** on the title screen to open the options screen. Every change is
+applied to the game **and saved immediately** — there is no confirm button, and
+a change made mid-run takes effect on the very next frame. Scrolling through the
+menu costs nothing: the screen edits a copy of your choices, so backing out with
+nothing changed touches nothing on disk. The choices are remembered in
+`~/.monkey_family_united/options.json`, so a fresh launch starts on the
+difficulty you last played; the file is optional, and a missing or corrupt one
+simply falls back to the defaults.
+
+The **difficulty** row picks a preset and sets all six options at once:
+
+| Option | Easy | Normal | Hard |
+|--------|------|--------|------|
+| Passive sprites | ON | OFF | OFF |
+| Hazard damage | OFF | ON | ON |
+| Enemy speed | 0.75x | 1.0x | 1.25x |
+| Enemy sight | 0.75x | 1.0x | 1.35x |
+| Enemy contact | 0.5x | 1.0x | 1.5x |
+| Starting lives | 5 | 3 | 1 |
+
+**Normal is the tuning the game shipped with**, so an untouched game plays
+exactly as it always did. Change any single option afterwards and the difficulty
+row switches to **CUSTOM**, because it no longer matches a preset.
+
+The individual rows (same screen, arrow down from the difficulty row):
+
+- **Passive sprites** — whether the level's critters exist at all. They are the
+  game's only passive sprites: harmless themed animals (birds, rats, pigeons
+  depending on the land) that never attack and cannot be attacked. **ON** also
+  makes them *alert*: they notice the monkey and scuttle out of his way instead
+  of ambling past, so they never block a lane or hide a poacher. **OFF** removes
+  them for a cleaner trail.
+- **Hazard damage** — whether lava, fire, spikes, thorns and ice cost HP. The
+  tiles are **always drawn** (they are terrain you can see and plan around);
+  this option only decides whether standing on one hurts. **OFF** turns them
+  into harmless floor art.
+- **Enemy speed** — multiplier on every poacher pace: patrol, charge, and the
+  advance-while-shooting creep ranged poachers use. Choices 0.5x-1.5x.
+- **Enemy sight** — multiplier on how far a poacher notices the monkey before
+  it reacts. Both the melee and the (twice as long) rifle sightlines scale
+  together, so the ratio the AI is tuned around never changes. Choices
+  0.5x-1.75x.
+- **Enemy contact** — multiplier on the damage a poacher's swing, bullet or
+  body-check deals. It never scales below 1, so a foe can always still hurt you.
+  Choices 0.5x-2.0x.
+- **Starting lives** — 1, 3, 5 or 9. This is the one option that only bites at
+  the next run: it sets the monkey's lives before the next level starts, so
+  changing it mid-run never hands back a life you have already lost. Losing
+  your last one ends the run, and **R** after a game over restarts with
+  whatever options you have now.
+
+Press **R** on the options screen to restore the normal preset, and
+**Enter/Space/Escape** to go back to the title. Escape while the menu is open
+backs out of the menu — it does not quit the game.
+
 ## Controls
 
 | Key | Action |
@@ -234,9 +306,14 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 | Arrow keys / WASD | Move (8 directions — hold two movement keys to walk diagonally) |
 | Z / X / Space | Throw a coconut (18 tiles/s, 15-tile range, 175 ms cooldown; diagonal when you are moving diagonally). 1 base damage, boosted by Banana Power — melee poachers take 2 hits, rifle poachers 3, bosses 4 at base damage |
 | C | **Tail spin**: whip the tail in a full circle, damaging every poacher within a 3-tile radius (900 ms cooldown; same Banana Power boost as coconuts) |
+| O (title) | Open the **options** screen (difficulty, passive sprites, hazard damage, …) |
+| Arrows / WASD (options) | Move the menu cursor |
+| Left / Right, A / D, Tab (options) | Change the selected option's value |
+| R (options) | Restore the default (normal) options |
+| Enter / Space / Escape (options) | Back to the title screen (Escape here backs out, it does not quit) |
 | Enter / Space (title, story) | Start game / continue past a story screen |
 | Enter (victory cutscene) | Skip ahead once the scene has settled; at "THE END" it exits the game |
-| R | After game over: start a fresh run immediately (3 lives) |
+| R | After game over: start a fresh run immediately (with your current options) |
 | Escape | Quit |
 
 ## How to play
@@ -261,7 +338,9 @@ into banana trees — a closing cutscene shows the family reunited at home befor
 - Every level has a few **wandering animals** that amble slowly around: birds,
   butterflies and frogs in the jungle; chickens, dogs and cats in the village;
   rats, bats and ghosts in the castle; lizards, salamanders and bats in the
-  volcano; pigeons, rats and cats in the city.
+  volcano; pigeons, rats and cats in the city. They are the **passive sprites**
+  of the options screen — switch them off for a run without any of them, or on
+  to have them scatter out of the monkey's way.
 - **Damaging hazards** dot the middle band of each level, themed to the land:
   **lava** pools in the volcano (6 HP), **spike** traps in the castle and city
   (5 HP), **fire** in the village, castle, volcano and city (4 HP). They hurt
@@ -360,7 +439,9 @@ monkey_game/
   config.py              # display sizes and 60 FPS target, movement speeds,
                          #   enemy sight ranges, per-theme palettes, tile ids,
                          #   hazard damage, soft-ground tiles, walk-behind
-                         #   structure encoding (height/kind/width), win rules
+                         #   structure encoding (height/kind/width), win rules,
+                         #   and the difficulty-option notes the options menu
+                         #   and the enemy AI both read
   story.py               # the full storyline, level defs the game reads
                          #   (ids, names, themes, region-clue intro text) and
                          #   title-screen text. The per-level boss tuples,
@@ -378,16 +459,24 @@ monkey_game/
   entities.py            # monkey hero (8-way movement, knockback, invulner-
                          #   ability), poachers (machete/rifle/boss AI),
                          #   bullets, coconuts, pickups, wandering animals
-  game.py                # game loop and states (title/story/playing/gameover/
-                         #   victory), combat, Banana Power, HUD, ending
-                         #   cutscenes, all render caching
+                         #   (which flee the hero when passive sprites are ON)
+  options.py             # the main menu's options screen: the easy/normal/hard
+                         #   difficulty presets, the individual toggles, JSON
+                         #   persistence in ~/.monkey_family_united/, and the
+                         #   menu drawing (the game owns the key handling)
+  game.py                # game loop and states (title/options/story/playing/
+                         #   gameover/victory), combat, Banana Power, HUD,
+                         #   ending cutscenes, all render caching
 tests/
   test_game.py           # headless tests: maps, movement, combat, AI,
-                         #   playthrough, UI screens, victory cutscene
+                         #   playthrough, UI screens, victory cutscene,
+                         #   difficulty options and their persistence
 tools/
   capture_screenshots.py # re-captures the README screenshots headlessly
                          #   (SDL dummy video driver) from the game's own
-                         #   draw path onto the fixed map seed the tests use
+                         #   draw path onto the fixed map seed the tests use;
+                         #   takes an optional output directory and never
+                         #   touches the real options profile
 screenshots/
   *.png                  # the 1200x816 frames shown at the top of this
                          #   README; regenerate with the script above
@@ -452,4 +541,9 @@ Banana Power gains and carry-over, over-max hearts, a full five-level
 playthrough to the victory cutscene, headless renders of every screen state,
 regional art and tile edge blending, wall diversity, knockback wall safety,
 water and soft-ground slowdown for the hero, poachers slowed by the soft
-ground under THEIR own feet, and the tail spin.
+ground under THEIR own feet, the tail spin, and the options menu: the presets
+really move the levers the AI reads, each toggle gates the behaviour it claims
+to (hazard tiles stop hurting when the damage is off, critters stop spawning
+when passive sprites are off), the menu keys work through the real keydown
+path, and a saved profile survives a restart while a corrupt one falls back to
+the defaults.

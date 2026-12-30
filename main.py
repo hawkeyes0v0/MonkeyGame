@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pygame
 
+from monkey_game import options as OPTIONS
 from monkey_game.config import SCREEN_W, SCREEN_H
 from monkey_game.game import Game
 
@@ -27,8 +28,12 @@ def parse_args(argv=None):
                         help="start level, 1-based (default: 1)")
     parser.add_argument("--seed", type=int, default=12345,
                         help="world map seed")
+    parser.add_argument("--difficulty", choices=sorted(OPTIONS.difficulty_names()),
+                        default=None,
+                        help="start on a difficulty preset (default: whatever "
+                             "the saved options profile says, else normal)")
     args = parser.parse_args(argv)
-    return max(1, args.level), args.seed
+    return max(1, args.level), args.seed, args.difficulty
 
 
 def main():
@@ -41,8 +46,15 @@ def main():
         screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), flags)
     except pygame.error:
         screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
-    start_level, seed = parse_args()
+    start_level, seed, difficulty = parse_args()
     game = Game(screen, map_seed=seed, start_level=start_level - 1)
+    if difficulty:
+        # an explicit --difficulty beats the saved profile for this launch:
+        # apply the preset, then hand it to the run without rewriting what
+        # the options menu saved
+        game.options.apply_preset(difficulty)
+        game.set_options(game.options, save=False)
+        game.lives = game.options_lives
     game.run()
 
 

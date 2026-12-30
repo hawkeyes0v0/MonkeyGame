@@ -21,7 +21,9 @@ poachers), which keeps the shots interesting without hand-picking tiles.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 
 # allow running the script from anywhere inside (or outside) the repo
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +38,12 @@ from monkey_game.config import (SCREEN_W, SCREEN_H, SOLID_TILES, HAZARD_TILES,
                                REGION_DECOR_BASE)
 from monkey_game.entities import SPRITE_SIZE, Coconut, Bullet, Poacher
 from monkey_game.game import Game
+
+# Captures must never write to (or read from) the developer's real options
+# profile: point HOME at a throwaway directory for the whole run.
+_TMP_HOME = tempfile.mkdtemp(prefix="monkey_capture_")
+_REAL_HOME = os.environ.get("HOME")
+os.environ["HOME"] = _TMP_HOME
 
 MAP_SEED = 4242              # the same deterministic seed the tests use
 TS = SPRITE_SIZE             # on-screen tile size (48 px)
@@ -236,9 +244,13 @@ def walkable_x(g, ty, start_x, tries=9):
     return start_x
 
 
+COUNT = [0]          # how many images this run has written
+
+
 def save(g, out_dir, name):
     path = os.path.join(out_dir, name)
     pygame.image.save(g.screen, path)
+    COUNT[0] += 1
     print(f"  wrote {path}")
 
 
@@ -256,6 +268,13 @@ def main():
     g.state = "title"
     draw_until(g.draw_title, lambda: (g.title_blink // 30) % 2 == 0)
     save(g, out_dir, "title.png")
+
+    # --- options screen (main menu) -----------------------------------------
+    # opened exactly the way a player opens it: the O key from the title
+    g = Game(screen, map_seed=MAP_SEED)
+    g.open_options()
+    g.draw_options()
+    save(g, out_dir, "options.png")
 
     # --- chapter intro card (chapter 3, the castle) --------------------------
     g = Game(screen, map_seed=MAP_SEED)
@@ -369,7 +388,12 @@ def main():
     save(g, out_dir, "victory.png")
 
     pygame.quit()
-    print("captured 10 screenshots")
+    print(f"captured {COUNT[0]} screenshots")
+    if _REAL_HOME is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = _REAL_HOME
+    shutil.rmtree(_TMP_HOME, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,9 @@ proportion:
 - Win rules: a level is cleared once the boss is defeated AND at least
   FAMILY_PER_LEVEL (2) family members are freed; the exit portal only appears
   then, opening on the tile where the boss died.
+- Difficulty: the title screen's options screen scales the poacher AI and the
+  hero's starting lives. The presets live in monkey_game.options; the notes
+  here explain which numbers each lever moves.
 """
 
 import pygame
@@ -72,6 +75,20 @@ CHASE_SPEED_FRACTION = 0.75
 MELEE_SIGHT_RANGE = 4.5 * TILE * SCALE      # machete lunge radius
 RANGED_SIGHT_RANGE = 2 * MELEE_SIGHT_RANGE  # rifle poachers: twice as far
 BULLET_RANGE_TILES = 6.5   # bullets fall short of the rifle sightline
+
+# --- Difficulty options (see monkey_game/options.py) ---
+# The title screen's main menu exposes a difficulty row (Easy / Normal / Hard)
+# plus individual toggles. Its presets are the source of truth for the values
+# (monkey_game/options.DIFFICULTY_PRESETS); "normal" is deliberately the
+# classic tuning, so an untouched game plays exactly as it always did. Each
+# multiplier scales one part of the poacher AI and is read live from
+# Game.options_*, so changing an option takes effect on the next frame:
+#   options.enemy_speed    every poacher pace (patrol, charge, advance-while-shooting)
+#   options.enemy_sight    how far a poacher notices the hero before reacting
+#   options.enemy_contact  damage a poacher's swing, bullet or body-check deals
+#   options.lives          lives the run starts with
+#   options.hazard_damage  whether standing on a hazard tile costs HP
+#   options.passive_sprites whether the level's critters are present at all
 
 # --- Enemy attack standoff (px) ---
 # Melee poachers attack from just OUTSIDE the hero's body: they hold at
