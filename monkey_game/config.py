@@ -329,6 +329,14 @@ FOLLOW_GAP = 28
 CAGES_PER_LEVEL = 2    # exactly this many cages on every level
 FAMILY_PER_LEVEL = 2   # rescue this many family members to open the exit
 
+# --- Victory cutscene ---
+# Timeline of the ending that plays once the last level's portal is entered
+# (see Game.draw_victory). CUTSCENE_END is when "THE END" appears and ENTER
+# exits the game; ENTER pressed before it skips ahead to that point.
+CUTSCENE_PARTY_END = 6.0    # s - the reunion gives way to the walk home
+CUTSCENE_END = 17.0         # s - "THE END" appears
+CUTSCENE_FADE = 0.8         # s - fade through black between beats
+
 # --- Decoration tile ids (non-solid, drawn on top of the floor) ---
 # Each theme maps a letter to one of these ids in world.py.
 DECOR_JUNGLE = {"t": 10, "f": 11, "m": 12, "r": 13, "g": 14, "l": 15, "v": 16}

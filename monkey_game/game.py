@@ -42,7 +42,8 @@ from . import story
 from .config import (SCREEN_W, SCREEN_H, FPS, HUD_ROWS, FLOOR,
                      FAMILY_PER_LEVEL, FOLLOW_GAP, THEMES, STARTING_LIVES,
                      TAIL_SPIN_RADIUS, TAIL_SPIN_COOLDOWN,
-                     TAIL_SPIN_DURATION)
+                     TAIL_SPIN_DURATION, CUTSCENE_PARTY_END, CUTSCENE_END,
+                     CUTSCENE_FADE)
 from .sprites import SpriteBank, tile_surface, draw_text_px, text_width_px
 from . import world
 from .world import level_dims
@@ -443,15 +444,15 @@ class Game:
                             # configured start level (no title detour)
                             self.new_game()
                     else:
-                        # victory cutscene: ENTER/SPACE skips ahead once the
-                        # scene has settled, final ENTER quits the game
+                        # victory cutscene: ENTER/SPACE skips ahead to "THE
+                        # END", then ENTER exits the game
                         t = pygame.time.get_ticks() / 1000.0
                         elapsed = t - self.cutscene_start if self.cutscene_start else 99
                         if key in (pygame.K_RETURN, pygame.K_SPACE):
-                            if elapsed >= 17.0:
+                            if elapsed >= CUTSCENE_END:
                                 self.running = False
                             else:
-                                self.cutscene_start = t - 17.0
+                                self.cutscene_start = t - CUTSCENE_END
                 elif self.state == "playing":
                     # Z / X / SPACE throws a coconut (Zelda-style attack)
                     if key in (pygame.K_z, pygame.K_x, pygame.K_SPACE):
@@ -1778,18 +1779,38 @@ class Game:
     # -> "THE END". Timeline (seconds):
     #   0-6   field reunion (party scene)
     #   6-12  the family walks home across the field
-    #   12-17 at the yurt: everyone gathers, scene fades
+    #   12-17 at the yurt: everyone gathers, then the scene fades out
     #   17+   "THE END" — press ENTER to exit the game
+    # The beats are joined by a short fade through black rather than a hard
+    # cut, so the ending reads as one continuous scene (CUTSCENE_FADE).
     # ------------------------------------------------------------------
     def draw_victory(self):
         t = pygame.time.get_ticks() / 1000.0
         elapsed = t - self.cutscene_start if self.cutscene_start else 0.0
-        if elapsed < 6.0:
+        if elapsed < CUTSCENE_PARTY_END:
             self.draw_party()
-        elif elapsed < 17.0:
+            self._draw_cutscene_fade(elapsed, 0.0, CUTSCENE_PARTY_END)
+        elif elapsed < CUTSCENE_END:
             self.draw_homecoming(elapsed)
+            self._draw_cutscene_fade(elapsed, CUTSCENE_PARTY_END, CUTSCENE_END)
         else:
             self.draw_the_end()
+
+    def _draw_cutscene_fade(self, elapsed, beat_start, beat_end):
+        """Veil a beat in black at both of its ends, over CUTSCENE_FADE
+        seconds. Skipping ahead with ENTER lands exactly on a beat boundary,
+        so "THE END" is never left sitting under a veil."""
+        alpha = 0.0
+        if elapsed > beat_end - CUTSCENE_FADE:
+            alpha = 1.0 - max(0.0, (beat_end - elapsed) / CUTSCENE_FADE)
+        if elapsed - beat_start < CUTSCENE_FADE:
+            alpha = max(alpha, 1.0 - max(0.0, (elapsed - beat_start) / CUTSCENE_FADE))
+        if alpha <= 0.0:
+            return
+        veil = pygame.Surface((SCREEN_W, SCREEN_H))
+        veil.fill((0, 0, 0))
+        veil.set_alpha(int(255 * min(1.0, alpha)))
+        self.screen.blit(veil, (0, 0))
 
     def draw_homecoming(self, elapsed):
         """The family treks across a sunny field toward their home yurt."""
@@ -1840,13 +1861,19 @@ class Game:
         prog = min(1.0, max(0.0, (t - 6.0) / 6.0))
         members = ["mother", "father", "sister", "brother", "baby"]
         start_x = 60                      # they enter from the left edge
-        # once home everyone lines up in a row across the field, in front
-        # of the yurt, spread evenly over the middle of the screen
-        row_left = SCREEN_W // 2 - 5 * 110
+        # once home everyone lines up in a row in front of the yurt, spread
+        # evenly and centred on the path that leads to its door (the yurt is
+        # drawn at path_cx in the pre-rendered field above). The row is wider
+        # than the room to the right of centre, so it is clamped to the screen.
+        path_cx = SCREEN_W - 220
+        row_step = 110
+        row_span = (len(members) - 1) * row_step + 78  # step gaps + last sprite
+        row_left = path_cx - row_span // 2
+        row_left = max(8, min(row_left, SCREEN_W - 8 - row_span))
         for i, member in enumerate(members):
             lead = i * 0.06                # stagger each family member
             mp = min(1.0, max(0.0, (prog - lead) / (1.0 - lead)))
-            mx = int(start_x + (row_left + i * 110 - start_x) * mp)
+            mx = int(start_x + (row_left + i * row_step - start_x) * mp)
             bounce = int(abs(_math.sin(t * 6 + i)) * 6) if mp < 1.0 else 0
             surf = self.bank.family[member]["right"]
             home_y = ground_y - surf.get_height() - bounce
@@ -1854,10 +1881,12 @@ class Game:
                 home_y = ground_y - surf.get_height() - 8
             screen.blit(surf, (mx, home_y))
 
-        # the hero leads the way, facing home
+        # the hero leads the way, facing home. He stops just short of the
+        # row (to its left) rather than off the edge of the screen.
         hero = self.bank.monkey_standing["right"]
         hprog = min(1.0, prog * 1.15)
-        hx = int(start_x - 40 + (row_left - 120 - start_x + 40) * hprog)
+        hero_home = max(8, row_left - hero.get_width() - 24)
+        hx = int(start_x - 40 + (hero_home - (start_x - 40)) * hprog)
         hb = int(abs(_math.sin(t * 7)) * 8) if hprog < 1.0 else 0
         hy = ground_y - hero.get_height() - hb - 6
         if hprog >= 1.0:

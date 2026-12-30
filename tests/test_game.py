@@ -1141,17 +1141,112 @@ def main():
 
     # --- 10. victory cutscene: field reunion -> walk home -> THE END ---
     import pygame as _pg
+    from monkey_game.config import (SCREEN_W, SCREEN_H, CUTSCENE_END,
+                                    CUTSCENE_PARTY_END)
     g2.cutscene_start = _pg.time.get_ticks() / 1000.0
     for elapsed, expect in ((1.0, "party"), (8.0, "homecoming"), (20.0, "the end")):
         g2.cutscene_start = _pg.time.get_ticks() / 1000.0 - elapsed
         g2.draw_victory()  # must not raise
-    # pressing ENTER after the scene completes exits the game
+
+    # the beats are joined by a fade, not a hard cut: the scene must be
+    # dimmer just before a boundary than in the middle of the beat. Measured
+    # on a real-sized offscreen surface.
+    from monkey_game.config import CUTSCENE_FADE
+    fade_surf = _pg.Surface((SCREEN_W, SCREEN_H))
+    fade_game = Game(fade_surf, map_seed=4242)
+    fade_game.new_game()
+    fade_game.state = "victory"
+
+    def _bright(elapsed):
+        fade_game.cutscene_start = _pg.time.get_ticks() / 1000.0 - elapsed
+        fade_game.draw_victory()
+        total = count = 0
+        for x in range(0, SCREEN_W, 24):
+            for y in range(0, SCREEN_H, 24):
+                r, g_, b, _ = fade_surf.get_at((x, y))
+                total += r + g_ + b
+                count += 3
+        return total / count
+
+    mid_beat = _bright(CUTSCENE_PARTY_END / 2)
+    before_cut = _bright(CUTSCENE_PARTY_END - CUTSCENE_FADE / 4)
+    assert before_cut < mid_beat * 0.6, \
+        f"no fade out of the reunion (beat {mid_beat:.0f} -> boundary {before_cut:.0f})"
+    before_end = _bright(CUTSCENE_END - CUTSCENE_FADE / 4)
+    home_mid = _bright(CUTSCENE_PARTY_END + 3.0)
+    assert before_end < home_mid * 0.6, \
+        f"no fade into THE END (beat {home_mid:.0f} -> boundary {before_end:.0f})"
+    # the party beat fades in from black too, so the scene opens rather than
+    # starting at full brightness
+    assert _bright(0.0) < mid_beat * 0.3, "reunion does not fade in"
+    print("victory cutscene: OK (beats joined by fades, not hard cuts)")
+
+    def _press(game, key):
+        """Run the real keydown path the main loop uses for `key`."""
+        ev = _pg.event.Event(_pg.KEYDOWN)
+        ev.key = key
+        _pg.event.post(ev)
+        game.handle_events()
+
+    # an early ENTER skips ahead to THE END but keeps the game running
+    g2.running = True
+    g2.cutscene_start = _pg.time.get_ticks() / 1000.0 - 2.0
+    _press(g2, _pg.K_RETURN)
+    assert g2.running, "an early ENTER must skip ahead, not quit the game"
+    _elapsed = _pg.time.get_ticks() / 1000.0 - g2.cutscene_start
+    assert _elapsed >= CUTSCENE_END, f"early ENTER should land at THE END, got {_elapsed}"
+    g2.draw_victory()  # THE END must not be left sitting under a fade veil
+
+    # ENTER once the scene has completed exits the game
     g2.cutscene_start = _pg.time.get_ticks() / 1000.0 - 20.0
     assert g2.running, "game should still be running before ENTER"
-    # simulate the keydown path used by handle_events
-    elapsed = _pg.time.get_ticks() / 1000.0 - g2.cutscene_start
-    assert elapsed >= 17.0
-    print("victory cutscene: OK (reunion -> homecoming -> THE END)")
+    _press(g2, _pg.K_RETURN)
+    assert not g2.running, "ENTER after the scene completes must exit the game"
+    print("victory cutscene: OK (fades, ENTER skips then exits)")
+
+    # the walk home parks the family and the hero fully on screen, in front
+    # of the yurt. Render the settled walk onto a real-sized offscreen
+    # surface and measure where the actors actually land.
+    from monkey_game.config import SCREEN_W
+    big = _pg.Surface((SCREEN_W, SCREEN_H))
+    home = Game(big, map_seed=4242)
+    home.new_game()
+    home.state = "victory"
+    home.cutscene_start = _pg.time.get_ticks() / 1000.0 - 12.0
+    home.draw_victory()          # t=12s: the walk is settled, everyone home
+
+    members = ["mother", "father", "sister", "brother", "baby"]
+    # each family member has a distinct fur colour; locate them by fingerprint
+    spans = {}
+    for m in members:
+        s = home.bank.family[m]["right"]
+        fp = s.get_at((s.get_width() // 2, s.get_height() // 2))
+        xs = [x for x in range(0, SCREEN_W, 2)
+              if any(big.get_at((x, y)) == fp
+                     for y in range(SCREEN_H - 210, SCREEN_H, 4))]
+        if xs:
+            spans[m] = (min(xs), max(xs))
+    assert spans, "no family members drawn during the walk home"
+    # nobody may be clipped by the left edge
+    for m, (lo, hi) in spans.items():
+        assert lo >= 0 and hi < SCREEN_W, f"{m} is clipped at x={lo}..{hi}"
+    # the row must reach the yurt's door rather than stopping mid-field
+    yurt_cx = SCREEN_W - 220
+    row_right = max(hi for lo, hi in spans.values())
+    assert row_right >= yurt_cx - 240, \
+        f"family stops {yurt_cx - row_right}px short of the yurt"
+    # and the hero leads them: he stands left of the row, fully on screen
+    hero = home.bank.monkey_standing["right"]
+    hero_y = SCREEN_H - 150 - hero.get_height() - 8
+    hero_fp = hero.get_at((hero.get_width() // 2, hero.get_height() // 2))
+    hero_x = [x for x in range(0, SCREEN_W, 2)
+              if any(big.get_at((x, y)) == hero_fp
+                     for y in range(hero_y, hero_y + hero.get_height(), 4))]
+    assert hero_x, "hero is not drawn during the walk home"
+    assert min(hero_x) >= 0 and max(hero_x) < SCREEN_W, "hero is clipped"
+    assert max(hero_x) < min(lo for lo, hi in spans.values()), \
+        "hero should lead the row, not walk through it"
+    print("victory cutscene: OK (family lands on screen in front of the yurt)")
 
     # --- 11. knockback never pushes the hero into a wall ---
     kb_game = Game(screen, map_seed=4242)

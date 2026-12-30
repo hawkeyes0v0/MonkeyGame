@@ -346,8 +346,9 @@ into banana trees — a closing cutscene shows the family reunited at home befor
   heart eaten at FULL health pushes you above max HP for the rest of that
   level (the extra headroom resets with the next level's fresh hero).
 - Clear all five levels to trigger the 17-second victory cutscene: a field
-  reunion (0-6 s), the family's walk home to the yurt (6-12 s), the gathering
-  and fade (12-17 s), then **THE END** — ENTER skips ahead and quits.
+  reunion (0-6 s), the family's walk home to the yurt (6-17 s), then
+  **THE END**. The beats are joined by a fade through black rather than a hard
+  cut — ENTER skips ahead to **THE END**, and ENTER there quits the game.
 
 ## Project layout
 
