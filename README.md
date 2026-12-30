@@ -37,10 +37,14 @@ the tips in opposite directions so the fire actually flickers.
 Every image below is a real frame captured from the game's own draw path at the
 native 1200x816 window size — run `python3 tools/capture_screenshots.py` to
 regenerate them (see [Project layout](#project-layout)). The hero, the family
-line and the projectiles are staged on the tiles the game itself would use, so
-what you are looking at is what a player sees.
+line, the critters and the projectiles are staged on the tiles the game itself
+would use, so what you are looking at is what a player sees. The capture script
+freezes the game clock and seeds the shared RNG for the run, so re-capturing
+reproduces the same files byte for byte: a changed image always means a changed
+game, never a different frame of the animation.
 
-**Title screen** — the hero on the treeline, with the blinking prompt.
+**Title screen** — the hero on the treeline, with the blinking prompt and the
+difficulty the menu is currently set to.
 
 ![Title screen with the hero on the treeline](screenshots/title.png)
 
@@ -102,6 +106,11 @@ bullets and the hero's coconuts in flight.
 **The family is reunited** — the first beat of the victory cutscene.
 
 ![Victory cutscene with the family reunited](screenshots/victory.png)
+
+**The family is headed home** — the last beat, with everyone gathered in front
+of their yurt at the end of the trail.
+
+![Family gathered at their home yurt](screenshots/ending.png)
 
 # How to Start and Play the Game
 
@@ -476,7 +485,9 @@ tools/
                          #   (SDL dummy video driver) from the game's own
                          #   draw path onto the fixed map seed the tests use;
                          #   takes an optional output directory and never
-                         #   touches the real options profile
+                         #   touches the real options profile. Freezes the game
+                         #   clock and seeds the shared RNG so a re-capture
+                         #   reproduces the same bytes unless the game changed
 screenshots/
   *.png                  # the 1200x816 frames shown at the top of this
                          #   README; regenerate with the script above
